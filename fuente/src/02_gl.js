@@ -68,7 +68,7 @@ float grainMix(float shape, float contact, float hgt, vec4 g, float ginv){
 const FS_DAB = FS_HEAD + `
 in vec2 vL; in vec4 vA; in vec4 vC; in float vR;
 uniform sampler2DArray uTips; uniform sampler2D uPaper;
-uniform vec4 uGrain; uniform float uGinv;
+uniform vec4 uGrain; uniform float uGinv; uniform vec4 uTone; uniform vec3 uDual;
 out vec4 o;
 ` + GLSL_GRAIN + `
 void main(){
@@ -92,6 +92,17 @@ void main(){
   float a=shape;
   if(uGrain.x>0.001) a=grainMix(shape, vA.w, hgt, uGrain, uGinv);
   a*=vA.x;
+  if(uDual.x>0.5){            // segunda punta: una textura repetida que recorta la primera
+    float m=textureLod(uTips, vec3(fract(gl_FragCoord.xy/uDual.y), uDual.x-1.0), 0.0).r;
+    a*=mix(1.0, clamp(m*1.6,0.0,1.0), uDual.z);
+  }
+  if(uTone.x>0.5){            // trama de cómic: puntos, líneas o cruces cuyo grosor depende de la presión
+    float cs=cos(uTone.z), sn=sin(uTone.z); vec2 q=vec2(gl_FragCoord.x*cs+gl_FragCoord.y*sn, -gl_FragCoord.x*sn+gl_FragCoord.y*cs)/uTone.y;
+    float v;
+    if(uTone.x<1.5) v=length(fract(q)-0.5)*1.4142; else if(uTone.x<2.5) v=abs(fract(q.y)-0.5)*2.0; else v=min(abs(fract(q.x)-0.5),abs(fract(q.y)-0.5))*2.0;
+    float e=1.2/uTone.y;
+    a=smoothstep(v-e, v+e, a*1.08)*step(0.004,a);
+  }
   o=vec4(vC.rgb*a,a);
 }`;
 
@@ -221,7 +232,7 @@ function createG(canvas) {
   return G;
 }
 
-const CUSTOM_TIPS = 12, BASE_TIPS = 20;
+const CUSTOM_TIPS = 12, BASE_TIPS = 20, STAMP_TIPS = 8;
 // coloca una punta propia (256×256, canales forma y variación) en el hueco indicado
 function setCustomTip(gl, tex, slot, data) {
   gl.bindTexture(gl.TEXTURE_2D_ARRAY, tex);
@@ -232,9 +243,9 @@ function uploadTips(gl, tips) {
   const S = tips.size, N = tips.list.length;
   const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D_ARRAY, t);
   const levels = Math.floor(Math.log2(S)) + 1;
-  gl.texStorage3D(gl.TEXTURE_2D_ARRAY, levels, gl.RG8, S, S, N + CUSTOM_TIPS);
+  gl.texStorage3D(gl.TEXTURE_2D_ARRAY, levels, gl.RG8, S, S, N + CUSTOM_TIPS + STAMP_TIPS);
   const blank = new Uint8Array(S * S * 2);
-  for (let i = 0; i < CUSTOM_TIPS; i++) gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, N + i, S, S, 1, gl.RG, gl.UNSIGNED_BYTE, blank);
+  for (let i = 0; i < CUSTOM_TIPS + STAMP_TIPS; i++) gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, N + i, S, S, 1, gl.RG, gl.UNSIGNED_BYTE, blank);
   for (let i = 0; i < N; i++)
     gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, i, S, S, 1, gl.RG, gl.UNSIGNED_BYTE, tips.list[i]);
   gl.generateMipmap(gl.TEXTURE_2D_ARRAY);

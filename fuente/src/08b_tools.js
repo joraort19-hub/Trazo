@@ -184,6 +184,7 @@ function pickFile(accept) {
 function loadImage(file) { return blobToImg(file); }
 function canvasToLayer(name, opacity) {
   const P = App.painter;
+  P.label = name;
   if (!P.addLayer()) { UI.toast('Límite de capas para este tamaño de lienzo'); freeDocCanvas(); return false; }
   const L = P.layers[P.active]; L.name = name; if (opacity != null) L.opacity = opacity;
   P.writeLayer(L, App._dc, 'c'); L.dirty = true; freeDocCanvas(); P._changed(); requestFrame(); return true;
@@ -198,14 +199,7 @@ async function importImage() {
   } catch (e) { UI.toast('No se pudo abrir la imagen.', 3000); }
 }
 const FONTS = ['Helvetica Neue', 'Avenir Next', 'Futura', 'Gill Sans', 'Georgia', 'Palatino', 'Times New Roman', 'Didot', 'American Typewriter', 'Courier New', 'Marker Felt', 'Chalkboard SE', 'Noteworthy', 'Bradley Hand', 'Snell Roundhand', 'Copperplate', 'Papyrus', 'Zapfino'];
-function addText(o) {
-  const P = App.painter, g = docCanvas(), size = o.size, lines = String(o.text).split('\n');
-  g.font = (o.italic ? 'italic ' : '') + (o.bold ? 'bold ' : '') + size + 'px "' + o.font + '", sans-serif';
-  g.fillStyle = rgb2hex(App.color); g.textAlign = o.align || 'center'; g.textBaseline = 'middle';
-  const lh = size * 1.2, x = o.align === 'left' ? P.w * 0.08 : o.align === 'right' ? P.w * 0.92 : P.w / 2, y0 = P.h / 2 - lh * (lines.length - 1) / 2;
-  lines.forEach((t, i) => g.fillText(t, x, y0 + i * lh));
-  if (canvasToLayer('Texto: ' + lines[0].slice(0, 18))) { App.remember(); App.startMove(); }
-}
+function addText(o) { return addTextNew(o); }      // en 08i_edit3.js: texto editable, curvo y con contorno
 // guías para dibujar personajes
 const TEMPLATES = [['prop8', 'Figura de 8 cabezas'], ['prop3', 'Personaje de 3 cabezas'], ['giro', 'Hoja de giro: frente, tres cuartos y perfil'], ['cara', 'Cabeza: frente y perfil'], ['tercios', 'Regla de tercios']];
 function addTemplate(id) {
@@ -235,27 +229,7 @@ function addTemplate(id) {
   if (canvasToLayer('Guía: ' + (TEMPLATES.find(t => t[0] === id) || ['', id])[1].slice(0, 22), 0.7)) UI.toast('Guía añadida como capa. Ocúltala o bórrala cuando termines.', 3200);
 }
 
-// ventana flotante con una imagen de referencia
-async function openReference() {
-  const f = await pickFile('image/*'); if (!f) return;
-  const url = URL.createObjectURL(f), old = $('#refwin'); if (old) old.remove();
-  const img = el('img', { src: url, alt: 'Referencia', draggable: false });
-  const bar = el('div', { class: 'refbar' }, el('span', {}, 'Referencia'), el('button', { class: 'x', type: 'button', 'aria-label': 'Cerrar referencia', html: svg('close'), onclick: () => { win.remove(); URL.revokeObjectURL(url); } }));
-  const grip = el('div', { class: 'refgrip', 'aria-hidden': 'true' });
-  const win = el('div', { id: 'refwin', class: 'refwin' }, bar, img, grip);
-  $('#app').appendChild(win);
-  let st = null;
-  const drag = (node, kind) => {
-    node.addEventListener('pointerdown', e => { if (e.target.closest('.x')) return; e.preventDefault(); node.setPointerCapture(e.pointerId); const r = win.getBoundingClientRect(); st = { kind, x: e.clientX, y: e.clientY, l: r.left, t: r.top, w: r.width }; });
-    node.addEventListener('pointermove', e => {
-      if (!st || st.kind !== kind) return;
-      if (kind === 'm') { win.style.left = clamp(st.l + e.clientX - st.x, 0, innerWidth - 60) + 'px'; win.style.top = clamp(st.t + e.clientY - st.y, 0, innerHeight - 40) + 'px'; }
-      else win.style.width = clamp(st.w + e.clientX - st.x, 120, innerWidth * 0.8) + 'px';
-    });
-    const off = () => { st = null; }; node.addEventListener('pointerup', off); node.addEventListener('pointercancel', off);
-  };
-  drag(bar, 'm'); drag(grip, 's');
-}
+// la ventana de referencia está en 08j_comp3.js (Ref)
 
 // ----- operaciones sobre todo el lienzo -----
 const CanvasOps = {

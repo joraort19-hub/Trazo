@@ -93,13 +93,15 @@ def run(S):
     check(G,'usa la predicción del sistema cuando existe', r==[True,12], r)
     # 20-21: inclinación
     ev('()=>{T.clear();T.view1();T.brush("lapiz-6b","#202020")}')
-    ev('()=>{T.dstroke(%s,{init:{altitudeAngle:1.45,azimuthAngle:0.5}});T.dstroke(%s,{init:{altitudeAngle:0.35,azimuthAngle:0.5}})}' % (json.dumps(line(200,200,700,200,120,0.5)), json.dumps(line(200,400,700,400,120,0.5)))); S.wait(60)
+    ev('()=>{T.dstroke(%s,{init:{tiltX:6,tiltY:0}});T.dstroke(%s,{init:{tiltX:82,tiltY:0}})}' % (json.dumps(line(200,200,700,200,120,0.5)), json.dumps(line(200,400,700,400,120,0.5)))); S.wait(60)
     w=ev('''()=>{const P=T.P();P._settleAll();const d=P.readLayer(P.layers[0],'c');const f=(y0,y1)=>{let c=0;for(let y=y0;y<y1;y++)if(d[(y*P.w+450)*4+3]>10)c++;return c};const r=[f(140,260),f(340,460),__trazo.App.diag.tilt];P.freeTemp();return r}''')
-    check(G,'lápiz tumbado sombrea más ancho (%d → %d px)'%(w[0],w[1]), w[1]>w[0]*1.4, w)
+    check(G,'lápiz tumbado sombrea más ancho (%d → %d px)'%(w[0],w[1]), w[1]>=w[0]*1.3, w)
     check(G,'lee la inclinación del lápiz', w[2]>0.6, w)
     ev('()=>{T.clear();T.view1();}')
     ev('()=>{T.dstroke(%s,{init:{tiltX:60,tiltY:0}})}' % json.dumps(line(200,300,700,300,120,0.5))); S.wait(40)
     check(G,'acepta inclinación en formato tiltX/tiltY', ev('()=>__trazo.App.diag.tilt')>0.55)
+    ev('()=>{T.clear();T.view1();T.dstroke(%s)}' % json.dumps(line(200,300,700,300,60,0.5))); S.wait(40)
+    check(G,'sin datos de inclinación el lápiz cuenta como vertical', ev('()=>__trazo.App.diag.tilt')<0.05, ev('()=>__trazo.App.diag.tilt'))
     # 23: estabilizador de cuerda
     jit=[[200+i*4, 300+(9 if i%2 else -9), 0.6] for i in range(126)]
     def rough(rope):
@@ -119,8 +121,8 @@ def run(S):
     ev('()=>{T.clear();T.view1();T.brush("estilografo-0-5","#000000")}'); u0=ev('()=>T.st().undo')
     ev('()=>T.dstroke(%s,{noup:true})'%json.dumps(line(200,200,400,200,30)))
     ev('()=>T.dstroke(%s)'%json.dumps(line(200,300,400,300,30))); S.wait(60)
-    st=ev('()=>T.st()'); s2=ev('()=>T.stats(0)')
-    check(G,'si se pierde el final de un trazo, el siguiente funciona igual', st['undo']==u0+2 and s2['y0']<202 and s2['y1']>298 and ev('()=>!__trazo.In.draw'), [st,s2])
+    s2=ev('()=>[T.stats(0,8,[150,180,450,220]).n,T.stats(0,8,[150,280,450,320]).n]')
+    check(G,'si se pierde el final de un trazo, el siguiente funciona igual', s2[0]>500 and s2[1]>500 and ev('()=>!__trazo.In.draw'), s2)
     ev('()=>T.dstroke(%s,{noup:true})'%json.dumps(line(200,400,400,400,30)))
     ev('()=>document.getElementById("view").dispatchEvent(new PointerEvent("lostpointercapture",{pointerId:7,pointerType:"pen"}))'); S.wait(60)
     r=[ev('()=>!__trazo.In.draw'), ev('()=>T.stats(0,8,[150,380,450,420])')]

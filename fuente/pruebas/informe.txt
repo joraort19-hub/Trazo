@@ -1,12 +1,34 @@
-Comprobaciones: 622 · correctas: 622 · fallos: 0
+Comprobaciones: 2312 · correctas: 2312 · fallos: 0
 
-Lápiz y precisión                   50 /  50
-Lápiz en pantalla Retina (iPad)     50 /  50
-Herramientas                        71 /  71
-Capas y efectos                     60 /  60
-Archivos y contenido propio         44 /  44
-Interfaz (horizontal)               69 /  69
-Interfaz (vertical, pantalla Retina)  69 /  69
-Pinceles (160)                     161 / 161
-Lienzos y papeles (40)              41 /  41
-App instalable                       7 /   7
+Lápiz y precisión                                      51 /   51
+Lápiz en pantalla Retina (iPad)                        51 /   51
+Herramientas                                           71 /   71
+Capas y efectos                                        60 /   60
+Archivos y contenido propio                            44 /   44
+Interfaz (horizontal)                                  69 /   69
+Interfaz (vertical, pantalla Retina)                   69 /   69
+Pinceles (186)                                        374 /  374
+Lienzos y papeles (40)                                 82 /   82
+Guardado por zonas                                     24 /   24
+Fiabilidad                                             27 /   27
+Lápiz y gestos (0.3)                                   48 /   48
+Pinceles y pintura (0.3)                               49 /   49
+Color y ajustes (0.3)                                  46 /   46
+Capas y edición (0.3)                                 121 /  121
+Composición y práctica (0.3)                          115 /  115
+Salida y organización (0.3)                           134 /  134
+App instalable                                         11 /   11
+Lápiz y precisión (motor de Safari)                    51 /   51
+Herramientas (motor de Safari)                         71 /   71
+Capas y efectos (motor de Safari)                      60 /   60
+Archivos y contenido propio (motor de Safari)          44 /   44
+Interfaz (motor de Safari) (horizontal)                69 /   69
+Guardado por zonas (motor de Safari)                   24 /   24
+Fiabilidad (motor de Safari)                           27 /   27
+Lápiz y gestos (0.3) (motor de Safari)                 48 /   48
+Pinceles y pintura (0.3) (motor de Safari)             49 /   49
+Color y ajustes (0.3) (motor de Safari)                46 /   46
+Capas y edición (0.3) (motor de Safari)               121 /  121
+Composición y práctica (0.3) (motor de Safari)        115 /  115
+Salida y organización (0.3) (motor de Safari)         133 /  133
+App instalable (motor de Safari)                        8 /    8

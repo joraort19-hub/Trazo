@@ -91,8 +91,9 @@ function gifEncode(frames, w, h, delayCs) {
   for (let i = 0; i < 256; i++) { if (i < 252) push(Math.round((Math.floor(i / 42)) * 51), Math.round((Math.floor(i / 6) % 7) * 42.5), Math.round((i % 6) * 51)); else push(0, 0, 0); }
   push(0x21, 0xFF, 0x0B); 'NETSCAPE2.0'.split('').forEach(c => push(c.charCodeAt(0))); push(3, 1, 0, 0, 0);
   const B = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+  let fi = 0;
   for (const px of frames) {
-    push(0x21, 0xF9, 4, 4); w16(delayCs); push(0, 0);
+    push(0x21, 0xF9, 4, 4); w16(Array.isArray(delayCs) ? delayCs[fi++] : delayCs); push(0, 0);      // un retardo común o uno por cuadro
     push(0x2C); w16(0); w16(0); w16(w); w16(h); push(0);
     const idx = new Uint8Array(w * h);
     for (let y = 0, i = 0, j = 0; y < h; y++) for (let x = 0; x < w; x++, i++, j += 4) {
@@ -125,6 +126,7 @@ function gifEncode(frames, w, h, delayCs) {
 }
 
 // vídeo a partir de fotogramas (función que dibuja cada uno en el lienzo dado)
+const canVideo = () => !!(window.MediaRecorder && HTMLCanvasElement.prototype.captureStream);
 async function framesToVideo(n, w, h, fps, draw) {
   if (!window.MediaRecorder || !HTMLCanvasElement.prototype.captureStream) throw new Error('Este navegador no graba vídeo');
   const c = document.createElement('canvas'); c.width = w; c.height = h;
@@ -152,8 +154,8 @@ async function exportAs(kind) {
   await new Promise(r => setTimeout(r, 40));
   try {
     let blob, fname;
-    if (kind === 'png' || kind === 'flat') { const e = P.exportPixels(1, kind === 'png', true); blob = await pxToBlob(e.px, e.w, e.h); fname = name + '.png'; }
-    else if (kind === 'jpg') { const e = P.exportPixels(1, true, true); blob = await pxToBlob(e.px, e.w, e.h, 'image/jpeg', 0.93); fname = name + '.jpg'; }
+    if (kind === 'png' || kind === 'flat') { const e = P.exportPixels(1, kind === 'png', true); blob = await signedBlob(e, 'image/png'); fname = name + '.png'; }
+    else if (kind === 'jpg') { const e = P.exportPixels(1, true, true); blob = await signedBlob(e, 'image/jpeg', 0.93); fname = name + '.jpg'; }
     else if (kind === 'transp') { const e = P.exportTransparent(); blob = await pxToBlob(e.px, e.w, e.h); fname = name + ' transparente.png'; }
     else if (kind === 'layers') {
       P._settleAll(); const files = [];
@@ -183,8 +185,8 @@ function docMeta() {
   return {
     app: 'trazo', v: 2, id: d.id, name: d.name, w: P.w, h: P.h, created: d.created, updated: Date.now(),
     paper: { id: P.paper.id, color: P.paper.color, scale: P.paper.scale, relScale: P.paper.relScale },
-    layers: P.layers.map(L => ({ id: L.id, name: L.name, opacity: L.opacity, blend: L.blend, visible: L.visible, hasH: !!L.h, lock: L.lock, clip: L.clip, hasM: !!L.maskL, maskOn: L.maskOn })),
-    fx: P.fx, light: P.light, guide: { grid: P.guide.grid, vp: P.guide.vp, vp1: P.guide.vp1, vp2: P.guide.vp2 },
+    layers: P.layers.map(L => Object.assign({ id: L.id, name: L.name, opacity: L.opacity, blend: L.blend, visible: L.visible, hasH: !!L.h, lock: L.lock, clip: L.clip, hasM: !!L.maskL, maskOn: L.maskOn }, layerExtra(L))),
+    fx: P.fx, light: P.light, guide: { grid: P.guide.grid, vp: P.guide.vp, vp1: P.guide.vp1, vp2: P.guide.vp2, comp: P.guide.comp || '', compRot: P.guide.compRot || 0, cells: P.guide.cells || 0 },
     anim: P.anim ? { on: P.anim.on, bg: P.anim.bg, onion: P.anim.onion, fps: P.anim.fps } : null, active: P.active, nextId: P.nextId
   };
 }
@@ -209,8 +211,8 @@ async function importProject(file) {
   if (!Store.ok) throw new Error('Este navegador no permite guardar aquí');
   await flushSave();
   meta.id = newId(); meta.updated = Date.now();
-  const blobs = {}, keep = new Set();
-  for (const m of meta.layers) for (const k of ['c', 'h', 'm']) { const d = z.get('capa-' + m.id + '-' + k + '.png'); if (d) { const key = meta.id + ':' + m.id + ':' + k; blobs[key] = new Blob([d], { type: 'image/png' }); keep.add(key); } }
+  const blobs = {}, keep = new Set();      // las imágenes van como ArrayBuffer: los Blob fallan en la navegación privada de Safari
+  for (const m of meta.layers) for (const k of ['c', 'h', 'm']) { const d = z.get('capa-' + m.id + '-' + k + '.png'); if (d) { const key = meta.id + ':' + m.id + ':' + k; blobs[key] = d.slice().buffer; keep.add(key); } }
   await Store.put(meta, blobs, keep);
   await openDoc(meta.id);
   return meta.name;
@@ -235,6 +237,7 @@ const Lapse = window.Lapse = {
   },
   async export(asGif) {
     const fr = this.frames.slice(); if (fr.length < 2) { UI.toast('Aún no hay proceso grabado. Pinta unos trazos primero.', 3200); return null; }
+    if (!asGif && !canVideo()) asGif = true;          // si el navegador no graba vídeo, sale como GIF
     UI.toast('Armando el vídeo del proceso…', 60000);
     try {
       let out;
@@ -284,6 +287,7 @@ const Anim = window.Anim = {
   },
   async export(asGif) {
     if (!this.on()) return null;
+    if (!asGif && !canVideo()) asGif = true;
     this.stop(); UI.toast('Armando la animación…', 60000);
     await new Promise(r => setTimeout(r, 40));
     try {
@@ -298,4 +302,27 @@ const Anim = window.Anim = {
       return out;
     } catch (e) { UI.toast('No se pudo crear la animación: ' + e.message, 4000); return null; }
   }
+};
+
+// ----- versiones: instantáneas con nombre del dibujo actual -----
+const Versions = window.Versions = {
+  async list() {
+    if (!Store.ok || !App.doc) return [];
+    const all = await Store.getAllOf('ver:' + App.doc.id);
+    return all.map(([k, v]) => ({ key: k, name: v.name, ts: v.ts, thumb: v.thumb, bytes: v.d.byteLength })).sort((a, b) => b.ts - a.ts);
+  },
+  async save(name) {
+    if (!Store.ok) throw new Error('Este navegador no permite guardar aquí');
+    const P = App.painter, b = await projectBlob(), th = P.exportPixels(240 / P.w, true), ts = Date.now(), key = 'ver:' + App.doc.id + ':' + ts;
+    await Store.setBlob(key, { name: String(name || 'Versión').slice(0, 40), ts, thumb: pxToCanvas(th.px, th.w, th.h).toDataURL('image/jpeg', 0.8), d: await b.arrayBuffer() });
+    P.freeTemp(); return key;
+  },
+  // abre la versión como un dibujo nuevo: el actual no se toca
+  async open(key) {
+    const v = await Store.getBlob(key); if (!v) throw new Error('No se encontró la versión');
+    await importProject(new File([v.d], 'version.trazo.zip'));
+    App.doc.name = (App.doc.name + ' · ' + v.name).slice(0, 60); App.doc.touched = true; scheduleSave(200); UI.onChange();
+    return App.doc.name;
+  },
+  async del(key) { await Store.delBlob(key); }
 };

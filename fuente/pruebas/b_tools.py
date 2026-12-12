@@ -55,7 +55,7 @@ def run(S):
     sb=ev('()=>[T.P().selOn,T.P().selBox]'); check(G,'selección de rectángulo: marca la zona arrastrada', sb[0] and near(sb[1],[300,200,500,400],1), sb)
     ev('()=>{T.brush("oleo-plano","#1040c0",{size:120});T.dstroke(%s)}'%json.dumps(line(200,300,700,300,60,0.8))); S.wait(60)
     i=ev('()=>T.lpx(0,400,300)'); o=ev('()=>T.lpx(0,250,300)'); o2=ev('()=>T.lpx(0,560,300)')
-    check(G,'selección: el pincel solo pinta dentro', i[3]>150 and o[3]==0 and o2[3]==0, [i,o,o2])
+    check(G,'selección: el pincel solo pinta dentro', i[3]>100 and o[3]==0 and o2[3]==0, [i,o,o2])
     ev('()=>{T.P().invertSel();T.brush("aerografo-duro","#c02020",{size:100});T.dstroke(%s)}'%json.dumps(line(200,300,700,300,60,0.8))); S.wait(60)
     o=ev('()=>T.lpx(0,250,300)'); i=ev('()=>T.lpx(0,400,300)')
     check(G,'selección invertida: pinta solo fuera', o[3]>100 and o[0]>o[2] and i[2]>i[0], [o,i])

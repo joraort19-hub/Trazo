@@ -1,0 +1,18 @@
+Comprobaciones: 1094 · correctas: 1094 · fallos: 0
+
+Lápiz y precisión (motor de Safari)  51 /  51
+Herramientas (motor de Safari)      71 /  71
+Capas y efectos (motor de Safari)   60 /  60
+Archivos y contenido propio (motor de Safari)  44 /  44
+Interfaz (motor de Safari) (horizontal)  69 /  69
+Pinceles (186)                     187 / 187
+Lienzos y papeles (40)              41 /  41
+Guardado por zonas (motor de Safari)  24 /  24
+Fiabilidad (motor de Safari)        27 /  27
+Lápiz y gestos (0.3) (motor de Safari)  48 /  48
+Pinceles y pintura (0.3) (motor de Safari)  49 /  49
+Color y ajustes (0.3) (motor de Safari)  46 /  46
+Capas y edición (0.3) (motor de Safari) 121 / 121
+Composición y práctica (0.3) (motor de Safari) 115 / 115
+Salida y organización (0.3) (motor de Safari) 133 / 133
+App instalable (motor de Safari)     8 /   8

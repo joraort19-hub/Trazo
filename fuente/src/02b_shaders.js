@@ -117,7 +117,7 @@ void main(){
   float L=clamp(uLoad+(vary-0.5)*uLoadVar,0.0,1.0);
   vec3 col=mix(uColor,uColor2,clamp(across*0.6+0.5,0.0,1.0)*uDuo);
   vec4 D=pmix(P,vec4(col,1.0),L);
-  vec4 r=uDry>0.5 ? d*(1.0-a)+vec4(col,1.0)*a : pmix(d,D,a);   // sobre seco: cubre sin mezclar pigmento
+  vec4 r=mix(pmix(d,D,a), d*(1.0-a)+vec4(col,1.0)*a, clamp(uDry,0.0,1.0));   // sobre seco cubre sin mezclar pigmento; a medio secar, un poco de cada
   if(uLock>0.5) r=r.a>1e-5 ? vec4(r.rgb/r.a*d.a,d.a) : vec4(0.0);
   o=r;
   float hn=uThick*(0.45+0.55*rn)*smoothstep(0.0,0.6,shape);
@@ -129,12 +129,26 @@ uniform sampler2D uClip, uLMask; uniform float uHasClip, uHasLMask;
 float maskv(vec2 uv){ return mix(1.0,texture(uClip,uv).a,uHasClip)*mix(1.0,texture(uLMask,uv).a,uHasLMask); }`;
 
   // capa normal en la composición: máscara, recorte y tinte (papel cebolla)
-  S.layer = FS_HEAD + MASKS + `
+
+  // materiales especiales por capa: oro, plata, nácar y purpurina (el reflejo depende de la dirección de la luz)
+  const MATG = `
+uniform float uMat; uniform vec2 uLdir; uniform sampler2D uNoise;
+vec3 matc(vec3 c, vec2 p){
+  if(uMat<0.5) return c;
+  float n=texture(uNoise,p/233.0).r, n2=texture(uNoise,p/37.0).g, n3=texture(uNoise,p/5.0+uLdir*3.0).b;
+  float band=0.5+0.5*sin(dot(p,uLdir)*0.028+n*7.0+n2*1.5);
+  float l=dot(c,vec3(0.3,0.59,0.11));
+  if(uMat<1.5){ vec3 m=mix(vec3(0.42,0.27,0.07),vec3(1.0,0.84,0.42),clamp(l*0.6+band*0.75,0.0,1.0)); return clamp(m+vec3(1.0,0.96,0.8)*pow(band,12.0)*0.45,0.0,1.0); }
+  if(uMat<2.5){ vec3 m=mix(vec3(0.28,0.3,0.33),vec3(0.93,0.95,0.97),clamp(l*0.5+band*0.8,0.0,1.0)); return clamp(m+vec3(1.0)*pow(band,14.0)*0.35,0.0,1.0); }
+  if(uMat<3.5){ vec3 ir=0.5+0.5*cos(6.2832*(band*1.3+n*0.6+vec3(0.0,0.33,0.67))); return clamp(mix(c,vec3(1.0),0.35)*0.72+ir*0.34,0.0,1.0); }
+  float sp=step(0.955,n3)*step(0.3,fract(n2*7.0+band)); return clamp(c*(0.85+0.3*band)+vec3(1.0,0.97,0.9)*sp*0.9,0.0,1.0);
+}`;
+  S.layer = FS_HEAD + MASKS + MATG + `
 in vec2 vUV; out vec4 o;
 uniform sampler2D uTex; uniform float uOp, uTint; uniform vec3 uCol;
-void main(){ vec4 c=texture(uTex,vUV)*uOp*maskv(vUV); c.rgb=mix(c.rgb,uCol*c.a,uTint); o=c; }`;
+void main(){ vec4 c=texture(uTex,vUV)*uOp*maskv(vUV); if(uMat>0.5&&c.a>1e-5) c.rgb=matc(clamp(c.rgb/c.a,0.0,1.0),gl_FragCoord.xy)*c.a; c.rgb=mix(c.rgb,uCol*c.a,uTint); o=c; }`;
 
-  S.blend = FS_HEAD + MASKS + `
+  S.blend = FS_HEAD + MASKS + MATG + `
 in vec2 vUV; out vec4 o;
 uniform sampler2D uDst, uTex; uniform float uOp; uniform int uMode;
 vec3 ov(vec3 b, vec3 s){ return mix(2.0*b*s, 1.0-2.0*(1.0-b)*(1.0-s), step(0.5,b)); }
@@ -146,6 +160,7 @@ vec3 setLum(vec3 c, float l){ c+=l-lum(c); float lc=lum(c), n=min(c.r,min(c.g,c.
 void main(){
   vec4 s=texture(uTex,vUV)*uOp*maskv(vUV); vec3 d=texture(uDst,vUV).rgb;
   vec3 sc=s.a>1e-5 ? clamp(s.rgb/s.a,0.0,1.0) : vec3(0.0);
+  if(uMat>0.5) sc=matc(sc,gl_FragCoord.xy);
   vec3 b;
   if(uMode==1) b=d*sc; else if(uMode==2) b=1.0-(1.0-d)*(1.0-sc);
   else if(uMode==3) b=ov(d,sc); else if(uMode==4) b=sl(d,sc);
@@ -178,7 +193,33 @@ void main(){
   else if(uMode==10) o=vec4(uCol,1.0)*c.r*uOp;
   else if(uMode==11) o=vec4(c.a*uOp);
   else if(uMode==12) o=vec4(1.0-c.r);
+  else if(uMode==14) o=vec4(smoothstep(uCol.x,uCol.y,c.r));                                   // umbral (expandir o contraer la selección)
+  else if(uMode==15) o=vec4(1.0-smoothstep(uOp*0.6,uOp,distance(c.rgb,uCol)));                // parecido a un color (selección por color)
   else o=vec4(c.r,c.r,c.r,1.0);
+}`;
+
+  // licuar: mueve los píxeles bajo el pincel (empujar, inflar, pellizcar, torcer)
+  S.liq = FS_HEAD + `
+in vec2 vUV; out vec4 o;
+uniform sampler2D uSrc; uniform vec2 uDoc, uCenter, uVec; uniform float uRadius, uStr; uniform int uMode;
+void main(){
+  vec2 p=vUV*uDoc, d=p-uCenter; float l=length(d)/uRadius; float w=1.0-smoothstep(0.0,1.0,l); w*=w;
+  vec2 q=p;
+  if(uMode==0) q=p-uVec*w*uStr;
+  else if(uMode==1) q=uCenter+d*(1.0-0.5*uStr*w);
+  else if(uMode==2) q=uCenter+d*(1.0+0.5*uStr*w);
+  else { float a=uStr*w*0.9, c=cos(a), s=sin(a); q=uCenter+vec2(d.x*c-d.y*s, d.x*s+d.y*c); }
+  o=texture(uSrc, q/uDoc);
+}`;
+  // clonar: copia la capa, desplazada, con borde suave
+  S.clone = FS_HEAD + `
+in vec2 vUV; out vec4 o;
+uniform sampler2D uSrc, uDst; uniform vec2 uDoc, uCenter, uOff; uniform float uRadius, uHard, uFlow;
+void main(){
+  vec2 p=vUV*uDoc; float l=length(p-uCenter)/uRadius, e0=clamp(uHard,0.0,0.98);
+  float t=clamp((1.0-l)/(1.0-e0),0.0,1.0), a=t*t*(3.0-2.0*t)*uFlow;
+  vec2 q=(p+uOff)/uDoc; vec4 c=(q.x<0.0||q.y<0.0||q.x>1.0||q.y>1.0)?vec4(0.0):texture(uSrc,q);
+  o=mix(texture(uDst,vUV), c, a);
 }`;
 
   // multiplica una textura por el canal rojo de otra (recortar por selección)
@@ -191,12 +232,14 @@ void main(){ o=texture(uTex,vUV)*texture(uAux,vUV).r*uOp; }`;
   S.affine = FS_HEAD + `
 in vec2 vUV; out vec4 o;
 uniform sampler2D uTex; uniform mat3 uM; uniform vec2 uSrc;
-void main(){ vec2 uv=(uM*vec3(gl_FragCoord.xy,1.0)).xy/uSrc; vec4 c=texture(uTex,uv);
+void main(){ vec3 q=uM*vec3(gl_FragCoord.xy,1.0); if(q.z<=1e-6){ o=vec4(0.0); return; }      // más allá del horizonte de la perspectiva no hay imagen
+  vec2 uv=q.xy/q.z/uSrc; vec4 c=texture(uTex,uv);
   if(uv.x<0.0||uv.x>1.0||uv.y<0.0||uv.y>1.0) c=vec4(0.0); o=c; }`;
 
   S.adjust = FS_HEAD + `
 in vec2 vUV; out vec4 o;
 uniform sampler2D uTex; uniform vec4 uHSL; uniform float uSharp; uniform vec2 uPx;
+uniform vec3 uLev, uCurve, uG0, uG1, uRepTo; uniform vec2 uBal; uniform vec4 uRep; uniform float uGmap, uAmt;
 vec3 rgb2hsv(vec3 c){ vec4 K=vec4(0.0,-1.0/3.0,2.0/3.0,-1.0); vec4 p=mix(vec4(c.bg,K.wz),vec4(c.gb,K.xy),step(c.b,c.g));
   vec4 q=mix(vec4(p.xyw,c.r),vec4(c.r,p.yzx),step(p.x,c.r)); float d=q.x-min(q.w,q.y); float e=1e-10;
   return vec3(abs(q.z+(q.w-q.y)/(6.0*d+e)), d/(q.x+e), q.x); }
@@ -209,6 +252,15 @@ void main(){
   vec3 rgb=clamp(c.rgb/c.a,0.0,1.0);
   vec3 h=rgb2hsv(rgb); h.x=fract(h.x+uHSL.x); h.y=clamp(h.y*uHSL.y,0.0,1.0); rgb=hsv2rgb(h);
   rgb=clamp((rgb-0.5)*uHSL.w+0.5+uHSL.z,0.0,1.0);
+  rgb=pow(clamp((rgb-uLev.x)/max(uLev.y-uLev.x,1e-3),0.0,1.0), vec3(1.0/max(uLev.z,0.05)));                 // niveles: negro, blanco y gamma
+  rgb+=vec3(uBal.x*0.18, -uBal.y*0.14, -uBal.x*0.18);                                                         // temperatura y tinte
+  rgb=clamp(rgb,0.0,1.0);
+  rgb+=uCurve.x*0.5*(1.0-rgb)*(1.0-rgb)*rgb*2.0 + uCurve.y*rgb*(1.0-rgb) + uCurve.z*0.5*rgb*rgb*(1.0-rgb)*2.0; // curva: sombras, medios y luces
+  rgb=clamp(rgb,0.0,1.0);
+  if(uRep.a>0.001){ float k=1.0-smoothstep(uRep.a*0.6,uRep.a,distance(rgb,uRep.rgb)); rgb=mix(rgb,clamp(uRepTo+(rgb-uRep.rgb),0.0,1.0),k); }   // reemplazar un color
+  if(uGmap>0.001){ float l=dot(rgb,vec3(0.2126,0.7152,0.0722)); rgb=mix(rgb,mix(uG0,uG1,l),uGmap); }           // mapa de degradado
+  vec3 orig=clamp(texture(uTex,vUV).rgb/c.a,0.0,1.0);
+  rgb=mix(orig,rgb,uAmt);
   o=vec4(rgb*c.a,c.a);
 }`;
 
@@ -231,7 +283,7 @@ void main(){ vec2 p=gl_FragCoord.xy; vec2 ab=uB-uA; float t;
   S.view = FS_HEAD + `
 in vec2 vUV; out vec4 o;
 uniform sampler2D uComp, uH, uPaper, uSel, uWetT; uniform mat3 uInv; uniform vec2 uDoc, uVp;
-uniform float uFlip, uZoom, uHasH, uHasSel, uFlipX, uHasWet;
+uniform float uFlip, uZoom, uHasH, uHasSel, uFlipX, uHasWet, uVM;
 uniform vec4 uPaperP; uniform vec3 uBg, uRel, uLight, uLightCol;
 uniform vec4 uFx, uFrame, uGuide, uVP;
 float hash(vec2 p){ return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453); }
@@ -292,6 +344,14 @@ void main(){
   float inside=clamp(0.5-dd,0.0,1.0);
   vec3 bg=uBg*(1.0-exp(-max(dd,0.0)/12.0)*0.4);
   col=mix(bg,col,inside);
+  if(uVM>0.5 && inside>0.5){
+    if(uVM<1.5) col=vec3(dot(col,vec3(0.2126,0.7152,0.0722)));
+    else if(uVM<2.5) col=clamp(mat3(0.567,0.558,0.0, 0.433,0.442,0.242, 0.0,0.0,0.758)*col,0.0,1.0);          // protanopia
+    else if(uVM<3.5) col=clamp(mat3(0.625,0.7,0.0, 0.375,0.3,0.3, 0.0,0.0,0.7)*col,0.0,1.0);                // deuteranopia
+    else if(uVM<4.5) col=clamp(mat3(0.95,0.0,0.0, 0.05,0.433,0.475, 0.0,0.567,0.525)*col,0.0,1.0);          // tritanopia
+    else { float l=dot(col,vec3(0.2126,0.7152,0.0722)); float mx=max(col.r,max(col.g,col.b)), mn=min(col.r,min(col.g,col.b)), sat=mx-mn;
+      col=mix(vec3(l),col,1.0-0.38*smoothstep(0.45,1.0,sat)); col=col*0.93+0.035; }                         // impresión: los colores muy vivos se apagan
+  }
   col+=(hash(sp)-0.5)/255.0;
   o=vec4(col,1.0);
 }`;

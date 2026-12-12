@@ -1,4 +1,4 @@
-"""Utilidades comunes de la batería de comprobaciones de Trazo v0.2."""
+"""Utilidades comunes de la batería de comprobaciones de Trazo v0.3."""
 import sys, os, json, math, base64, io, time
 HERE=os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0,HERE)
@@ -6,7 +6,7 @@ from playwright.sync_api import sync_playwright
 ARGS=['--no-sandbox','--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist','--disable-gpu-sandbox']
 OUT=os.path.join(HERE,'out')+'/'
 os.makedirs(OUT,exist_ok=True)
-HTML=os.path.abspath(os.path.join(HERE,'..','..','index.html'))   # la app publicada en la raíz del repositorio
+HTML=os.environ.get('TRAZO_HTML',os.path.abspath(os.path.join(HERE,'..','..','index.html')))   # la app publicada en la raíz del repositorio
 RES=[]            # (grupo, nombre, ok, detalle)
 ERRS=[]
 def check(group, name, cond, detail=''):
@@ -53,16 +53,22 @@ window.T={
   view1(){A.view.s=1;A.view.r=0;A.view.tx=0;A.view.ty=70;A.view.flipX=false;t.requestFrame();},
   brush(id,color,ov){A.setBrush(id);if(color)A.setColor(t.hex2rgb(color));if(ov){for(const k in ov)A.setOv(k,ov[k]);}},
   resetOv(){A.ov={};},
+  // imagen del lienzo recién pintado (sin depender de cuándo presenta la pantalla el navegador)
+  grab(){t.frame();const cv=A.cv,c=document.createElement('canvas');c.width=cv.width;c.height=cv.height;c.getContext('2d').drawImage(cv,0,0);return [c.toDataURL('image/png'),cv.width/cv.clientWidth];},
 };
 })()
 '''
 class Sess:
-    def __init__(self, w=1180, h=820, dpr=1, html=HTML, touch=True):
+    def __init__(self, w=1180, h=820, dpr=1, html=HTML, touch=True, engine=None):
         self.pw = sync_playwright().start()
-        self.b = self.pw.chromium.launch(executable_path='/usr/bin/google-chrome', args=ARGS)
+        self.engine = engine or os.environ.get('TRAZO_ENGINE', 'chrome')
+        self.b = self.pw.webkit.launch() if self.engine == 'webkit' else self.pw.chromium.launch(executable_path='/usr/bin/google-chrome', args=ARGS)
         self.ctx = self.b.new_context(viewport={'width':w,'height':h}, device_scale_factor=dpr, has_touch=touch, accept_downloads=True)
         self.pg = self.ctx.new_page(); self.logs=[]
-        self.pg.on('console', lambda m: self.logs.append(m.type+': '+m.text) if m.type in ('error',) and 'ReadPixels' not in m.text else None)
+        # se ignoran dos avisos que no son de la app: uno de rendimiento del controlador gráfico y el que da el motor de Safari
+        # al abrir el archivo directamente (file://), porque así no puede leer el manifiesto; servida por https no aparece
+        skip = ('ReadPixels', 'Origin null is not allowed')
+        self.pg.on('console', lambda m: self.logs.append(m.type+': '+m.text) if m.type in ('error',) and not any(k in m.text for k in skip) else None)
         self.pg.on('pageerror', lambda e: self.logs.append('PAGEERROR: '+str(e)))
         self.html=html; self.load()
     def load(self):
@@ -71,6 +77,14 @@ class Sess:
         self.pg.evaluate(HELP); self.pg.wait_for_timeout(200)
     def ev(self, js, arg=None): return self.pg.evaluate(js, arg)
     def wait(self, ms): self.pg.wait_for_timeout(ms)
+    def grab(self):
+        """Imagen del lienzo (solo la pintura y sus guías, sin paneles) pintada en el momento; devuelve (imagen, píxeles por punto de pantalla)."""
+        from PIL import Image
+        d,k=self.pg.evaluate('()=>T.grab()'); return Image.open(io.BytesIO(base64.b64decode(d.split(',')[1]))).convert('RGB'), k
+    def snap(self):
+        """Captura de pantalla con el último cuadro ya pintado (el motor de Safari presenta el lienzo un cuadro más tarde)."""
+        self.pg.evaluate('async()=>{if(window.__trazo)__trazo.requestFrame();await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>setTimeout(r,90))));}')
+        return self.pg.screenshot()
     def errs(self):
         e=self.logs[:]; self.logs.clear(); return e
     def close(self):

@@ -14,7 +14,7 @@ class Stroke {
   static mid(a, b) { return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, p: (a.p + b.p) / 2, tilt: (a.tilt + b.tilt) / 2 }; }
   begin(pt) {
     if (!this.ok) return;
-    this.sx = this.rx = pt.x; this.sy = this.ry = pt.y; this.sp = pt.p; this.raw = pt; this.lt = pt.t || 0; this.az = pt.az || 0;
+    this.sx = this.rx = pt.x; this.sy = this.ry = pt.y; this.sp = pt.p; this.raw = pt; this.lt = pt.t || 0; this.az = pt.az || 0; this.tw = pt.tw;
     this.maxP = pt.p; this.sumP = pt.p; this.nP = 1;
     this.pts.push({ x: pt.x, y: pt.y, p: pt.p, tilt: pt.tilt || 0 });
     this.rawPts.push(pt.x, pt.y);
@@ -27,7 +27,7 @@ class Stroke {
     if (!this.ok) return;
     const b = this.b;
     let tx = pt.x, ty = pt.y;
-    this.raw = pt; this.az = pt.az || 0;
+    this.raw = pt; this.az = pt.az || 0; this.tw = pt.tw;
     if (pt.p > this.maxP) this.maxP = pt.p;
     this.sumP += pt.p; this.nP++;
     const dt = pt.t != null ? clamp(pt.t - this.lt, 0.5, 60) : 4;
@@ -83,6 +83,20 @@ class Stroke {
     if (b.tiltF) flow0 *= 1 - b.tiltF * tilt;
     const contact = 1 - b.grainP + b.grainP * pr;
     const tilted = b.taz && tilt > 0.08, wet = this.p.st && this.p.st.wet;
+    if (b.bris > 0) {                 // cerdas: cada pelo deja su propio hilo, se abre con la presión y se va quedando sin pintura
+      if (!this.bo) { this.bo = []; this.bl = []; this.bn = []; for (let i = 0; i < b.bris; i++) { this.bo.push(((i + 0.5) / b.bris * 2 - 1) + (R() - 0.5) * 1.2 / b.bris); this.bl.push(0.75 + R() * 0.25); this.bn.push(R() * 100); } }
+      const dir = this.dir || 0, nx = -Math.sin(dir), ny = Math.cos(dir), rb = Math.max(0.6, r0 * b.brisW / b.bris), spread = 0.55 + 0.45 * pr, c0 = this.color, step = Math.max(0.3, b.sp * 2 * r0);
+      for (let i = 0; i < b.bris; i++) {
+        const o = this.bo[i]; if (Math.abs(o) > 0.35 + 0.75 * pr) continue;
+        const load = this.bl[i] = Math.max(0.04, this.bl[i] - b.brisDry * 0.0009 * step * (0.6 + R() * 0.8));
+        if (R() < (1 - load) * 0.55) continue;
+        const wob = Math.sin(this.len * 0.021 + this.bn[i]) * 0.06, f = flow0 * load * (0.72 + 0.28 * Math.sin(this.len * 0.05 + this.bn[i] * 3.1)), v = 0.9 + 0.2 * ((this.bn[i] * 7.3) % 1);
+        this.p.dab(x + nx * (o + wob) * r0 * spread, y + ny * (o + wob) * r0 * spread, rb, 0, 1, f, contact, Math.min(1, c0[0] * v), Math.min(1, c0[1] * v), Math.min(1, c0[2] * v), dir);
+        this.count++;
+      }
+      if (this.p.st) this.p.st.len = this.len;
+      this.lastR = r0; return r0;
+    }
     for (let k = 0; k < b.cnt; k++) {
       let r = r0, flow = flow0, px = x, py = y, round = b.round;
       if (b.sizeJ) r *= 1 + (R() - 0.5) * 1.8 * b.sizeJ;
@@ -90,7 +104,8 @@ class Stroke {
       let ang = b.ang * Math.PI / 180;
       if (tilted) { ang = this.az; round = b.round * lerp(1, 0.5, tilt); }   // lápiz tumbado: mancha alargada hacia donde apunta
       else {
-        if (b.follow) ang += this.dir + (TIP_PERP[b.tip] ? Math.PI / 2 : 0);
+        if (this.tw != null && (TIP_PERP[b.tip] || b.round < 0.8)) ang += this.tw + (TIP_PERP[b.tip] ? Math.PI / 2 : 0);   // punta plana orientada por el giro del lápiz
+        else if (b.follow) ang += this.dir + (TIP_PERP[b.tip] ? Math.PI / 2 : 0);
         if (b.angJ) ang += (R() - 0.5) * TAU * b.angJ;
       }
       if (b.scat) { const a = R() * TAU, d = R() * b.scat * r0 * 2; px += Math.cos(a) * d; py += Math.sin(a) * d; }

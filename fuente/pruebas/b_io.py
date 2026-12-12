@@ -69,7 +69,8 @@ def run(S):
         check(G,'proceso: el GIF es válido y tiene un cuadro por imagen', g[0]=='gif' and fr==nf and gi.size[0]<=480, [fr,gi.size])
     except Exception as e: check(G,'proceso: el GIF es válido y tiene un cuadro por imagen', False, repr(e))
     v=ev('''async ()=>{try{const o=await window.Lapse.export(false);return o?[o.ext,o.blob.size]:null}catch(e){return ['err',String(e)]}}''')
-    check(G,'proceso: genera el vídeo acelerado', v and v[0] in ('webm','mp4') and v[1]>2000, v)
+    mr=ev('()=>typeof MediaRecorder!=="undefined"')
+    check(G,'proceso: genera el vídeo acelerado' if mr else 'proceso: si el navegador no graba vídeo, lo entrega como GIF', v and v[0] in (('webm','mp4') if mr else ('gif',)) and v[1]>2000, v)
     ev('()=>{__trazo.App.set.lapse=false;}'); n1=ev('()=>window.Lapse.frames.length'); ev('()=>{T.dstroke(%s)}'%json.dumps(line(300,300,500,300,20,0.8))); S.wait(1100)
     check(G,'proceso: con la grabación apagada no guarda imágenes', ev('()=>window.Lapse.frames.length')==n1); ev('()=>{__trazo.App.set.lapse=true;}')
     # ---- animación ----

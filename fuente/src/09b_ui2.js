@@ -86,17 +86,26 @@ UI.p_tools = () => {
       tile('Lazo', 'Selecciona a mano alzada', go(() => App.setTool('lasso')), App.tool === 'lasso'),
       tile('Varita', 'Selecciona por color', go(() => App.setTool('wand')), App.tool === 'wand'),
       tile('Mover y transformar', 'Mueve, escala, gira o voltea la capa', go(() => App.startMove()), App.tool === 'move')),
+    el('h3', {}, 'Retocar la pintura'),
+    el('div', { class: 'tiles' },
+      tile('Licuar', 'Empuja, infla, pellizca o tuerce la pintura', go(() => App.setTool('liq')), App.tool === 'liq'),
+      tile('Clonar', 'Copia una zona pintando en otra', go(() => { App.clone.pick = true; App.setTool('clone'); }), App.tool === 'clone'),
+      tile('Reserva', 'Protege zonas: el color no entra donde la pintes', go(() => App.setReserve(true)), !!App.reserve),
+      tile('Retocar el último trazo', 'Suavizarlo, enderezarlo o cambiarle grosor y color', () => UI.retouch(), !!Retouch.s)),
     el('h3', {}, 'Añadir'),
     el('div', { class: 'tiles' },
       tile('Texto', 'Escribe con tipografías', go(() => UI.textDialog())),
       tile('Importar imagen', 'Una foto o dibujo como capa', go(() => importImage())),
-      tile('Imagen de referencia', 'Ventana flotante para mirar', go(() => openReference())),
+      tile('Pegar', 'Lo copiado en Trazo o una imagen de otra app', go(() => { if (!Clip.paste()) Clip.pasteSystem(); })),
+      tile('Imagen de referencia', 'Ventana flotante: espejo, grises, cuadrícula y color', go(() => openReference())),
+      tile('Calco', 'Imagen tenue para repasar; no se exporta', go(() => addTrace())),
       tile('Guías de personaje', 'Proporciones y hojas de giro', go(() => UI.templateDialog())),
       tile('Maniquí para poses', 'Figura articulada que puedes girar', () => UI.openPanel('man'))),
     el('h3', {}, 'Ajustar y animar'),
     el('div', { class: 'tiles' },
       tile('Ajustes de imagen', 'Tono, saturación, contraste, desenfoque', () => UI.openPanel('adjust')),
-      tile('Simetría y guías', 'Espejo, mandala, cuadrícula, perspectiva', () => UI.openPanel('guides'), !!App.sym.mode),
+      tile('Simetría y guías', 'Espejo, regla, composición, cuadrícula', () => UI.openPanel('guides'), !!App.sym.mode || !!Ruler.mode),
+      tile('Ejercicios', 'Prácticas guiadas con puntuación', () => UI.openPanel('exercises'), !!Exercise.x),
       tile('Animación', 'Cada capa es un cuadro', go(() => Anim.toggle(!Anim.on())), Anim.on()),
       tile('Lienzo', 'Girar, voltear, recortar o cambiar tamaño', () => UI.openPanel('canvas')))));
 };
@@ -129,25 +138,31 @@ UI.p_pen = () => {
     rows.fps.textContent = dg.fps ? Math.round(dg.fps) : '–';
     rows.nat.textContent = dg.native ? 'del sistema' : 'calculada por Trazo';
     rows.tw.textContent = dg.tw ? Math.round(dg.tw) + ' px' : '–';
+    rows.q.textContent = Math.round(App.q.scale * 100) + ' %';
+    rows.sv.textContent = App.lastSave ? Math.round(App.lastSave.ms) + ' ms, ' + App.lastSave.tiles + ' zonas' : '–';
     draw();
   }, 400);
   const sens = (1.6 - s.pGamma) / 1.25;
   setTimeout(draw, 0);
   return el('div', { class: 'pwrap' }, head('Lápiz y precisión'), el('div', { class: 'scroll' },
     el('p', { class: 'hint' }, 'Este panel se queda abierto mientras dibujas, para que veas cómo responde el lápiz.'),
+    btn('Calibrar el lápiz (1 minuto)', () => UI.calibrate(), 'pri'),
     slider('Sensibilidad: marca con poca fuerza', sens, 0, 1, 0.01, v => { s.pGamma = Math.round((1.6 - v * 1.25) * 100) / 100; App.saveSet(); draw(); }, pct),
     slider('Fuerza mínima que ya deja marca', s.pFloor, 0, 0.25, 0.005, v => { s.pFloor = v; App.saveSet(); draw(); }, pct),
     cv,
     el('p', { class: 'hint' }, 'La curva muestra cuánta marca deja cada nivel de fuerza. El punto claro es tu presión de ahora.'),
+    (() => { const cat = App.curBrush().cat, nm = (BRUSH_CATS.find(c => c[0] === cat) || [0, 'esta familia'])[1]; return slider('Ajuste solo para «' + nm + '»', 2 - ((s.fam && s.fam[cat]) || 1), 0.4, 1.6, 0.01, v => { s.fam = s.fam || {}; s.fam[cat] = Math.round((2 - v) * 100) / 100; App.saveSet(); }, v => v > 1.02 ? 'más sensible' : v < 0.98 ? 'menos sensible' : 'igual'); })(),
+    tog('t-twist', 'Girar la punta con el lápiz', 'Con Apple Pencil Pro, las puntas planas siguen el giro del lápiz', s.twist !== false, v => { s.twist = v; App.saveSet(); }),
     tog('t-pred', 'Adelantar el trazo', 'Dibuja un tramo corto por delante para que la línea no se quede atrás. Solo en lápices y tintas finos.', s.predict, v => { s.predict = v; App.saveSet(); }),
+    tog('t-adapt', 'Calidad adaptable', 'Si la app se frena al pintar, baja la nitidez de la vista. El dibujo no cambia.', s.adapt !== false, v => { s.adapt = v; App.saveSet(); if (!v) { App.q.scale = 1; App.q.slow = 0; resize(); } }),
     tog('t-quick', 'Formas perfectas', 'Al terminar un trazo, deja el lápiz quieto y se vuelve recta, círculo o elipse.', s.quick, v => { s.quick = v; App.saveSet(); }),
     el('h3', {}, 'Mano apoyada'),
     tog('t-palm', 'Ignorar la palma', 'Mientras usas el lápiz, los contactos muy anchos de la mano no mueven el lienzo', s.palm, v => { s.palm = v; App.saveSet(); }),
     tog('t-hold', 'Gotero al mantener un dedo', 'Apágalo si al apoyar la mano te cambia el color', s.holdPick, v => { s.holdPick = v; App.saveSet(); }),
     el('h3', {}, 'Medición en vivo'),
-    row('p', 'Presión del lápiz'), row('t', 'Inclinación'), row('hz', 'Muestras del lápiz'), row('per', 'Puntos por evento'), row('fps', 'Cuadros por segundo'), row('nat', 'Predicción'), row('tw', 'Ancho del último toque de la mano'),
+    row('p', 'Presión del lápiz'), row('t', 'Inclinación'), row('hz', 'Muestras del lápiz'), row('per', 'Puntos por evento'), row('fps', 'Cuadros por segundo'), row('nat', 'Predicción'), row('tw', 'Ancho del último toque de la mano'), row('q', 'Nitidez de la vista'), row('sv', 'Último guardado'),
     el('p', { class: 'hint' }, 'El suavizado y el estabilizador de cuerda se ajustan por pincel, en Pinceles › Ajustes.'),
-    btn('Restablecer valores del lápiz', () => { s.pGamma = 0.7; s.pFloor = 0.03; s.predict = true; s.quick = true; s.palm = true; s.holdPick = true; App.saveSet(); UI.refreshPanel(); })));
+    btn('Restablecer valores del lápiz', () => { s.pGamma = 0.7; s.pFloor = 0.03; s.pMax = 1; s.palmW = 100; s.fam = {}; s.predict = true; s.quick = true; s.palm = true; s.holdPick = true; App.saveSet(); UI.refreshPanel(); })));
 };
 
 // ----- simetría y guías -----
@@ -157,6 +172,9 @@ UI.p_guides = () => {
     el('h3', {}, 'Simetría al pintar'),
     seg([['', 'No'], ['v', 'Vertical'], ['h', 'Horizontal'], ['q', 'Ambas'], ['r', 'Radial']], S.mode, v => { S.mode = v; re(); }),
     S.mode === 'r' ? slider('Sectores del mandala', S.n, 3, 12, 1, v => { S.n = v; App.applySym(); }, v => String(Math.round(v))) : null,
+    el('h3', {}, 'Regla'),
+    seg([['', 'No'], ['line', 'Recta'], ['par', 'Paralelas'], ['circ', 'Círculo'], ['vp', 'Fuga']], Ruler.mode, v => { Ruler.set(v); UI.refreshPanel(); }),
+    Ruler.mode ? el('p', { class: 'hint' }, 'Mueve los puntos naranjas sobre el lienzo. Mientras la regla está puesta, el trazo se pega a ella.') : null,
     el('h3', {}, 'Cuadrícula'),
     slider('Tamaño de la cuadrícula', Gd.grid, 0, 300, 5, v => { Gd.grid = v; touchDoc(); }, v => v < 5 ? 'apagada' : Math.round(v) + ' px'),
     el('h3', {}, 'Perspectiva'),
@@ -248,7 +266,10 @@ UI.p_menu = () => {
   return el('div', { class: 'pwrap' }, head('Más'), el('div', { class: 'scroll' },
     mitem('Nuevo lienzo', 'Elige tamaño y superficie', () => { UI.closePanel(); UI.newDialog(); }),
     mitem('Exportar y copias', 'PNG, JPG, PSD, capas, copia de seguridad, vídeo', open('export')),
-    mitem('Lápiz y precisión', 'Sensibilidad, predicción y medición en vivo', open('pen')),
+    mitem('Historial', 'Todos los pasos, para volver a cualquiera', open('history')),
+    mitem('Versiones', 'Fotos completas del dibujo a las que volver', open('versions')),
+    mitem('Lápiz y precisión', 'Calibración, sensibilidad y medición en vivo', open('pen')),
+    mitem('Dedos y gestos', 'Qué hace el dedo y cada toque rápido', open('gestures')),
     mitem('Luz y acabado', 'Luz del relieve, barniz, viñeta, craquelado, marco', open('finish')),
     mitem('Simetría y guías', 'Espejo, mandala, cuadrícula y perspectiva', open('guides')),
     mitem('Lienzo', 'Girar, voltear, recortar o cambiar tamaño', open('canvas')),
@@ -257,6 +278,9 @@ UI.p_menu = () => {
     tog('t-finger', 'Dibujar con el dedo', 'Apagado: un dedo mueve el lienzo y solo pinta el lápiz', s.finger, v => { s.finger = v; App.saveSet(); }),
     tog('t-relief', 'Mostrar relieve y luz', 'Textura del lienzo y empaste iluminados', s.relief, v => { s.relief = v; App.saveSet(); P.showRelief = v; requestFrame(); }),
     tog('t-dry', 'Pintar sobre seco', 'El óleo y el acrílico cubren sin mezclarse con lo de abajo', s.dry, v => { s.dry = v; App.saveSet(); App.applySym(); }),
+    el('div', { class: 'mitem tog' }, el('span', {}, 'La pintura se seca sola', el('small', {}, 'Pasado ese tiempo sin tocar la capa, el óleo ya no se mezcla')),
+      seg([[0, 'Nunca'], [1, '1 min'], [5, '5 min'], [15, '15 min']], s.dryMin || 0, v => { s.dryMin = v; App.saveSet(); App.applySym(); UI.refreshPanel(); })),
+    s.dryMin ? mitem('Rehumedecer la capa activa', 'Vuelve a dejar la pintura fresca para mezclarla', () => { P.rewet(P.layers[P.active]); UI.toast('Capa húmeda de nuevo'); }) : null,
     tog('t-lefty', 'Modo zurdo', 'Deslizadores a la derecha y paneles a la izquierda', s.lefty, v => { s.lefty = v; App.saveSet(); UI.applyChrome(); fitView(); }),
     tog('t-big', 'Botones grandes', 'Interfaz más cómoda de tocar', s.big, v => { s.big = v; App.saveSet(); UI.applyChrome(); }),
     el('div', { class: 'about' },
@@ -268,20 +292,7 @@ UI.p_menu = () => {
       el('p', {}, 'Trazo ' + (window.__VER || '') + '. La mezcla de pigmentos usa Mixbox 2.0, © 2022 Secret Weapons (Šárka Sochorová y Ondřej Jamriška), con licencia CC BY-NC 4.0: uso personal y no comercial.'))));
 };
 
-// ----- diálogos nuevos -----
-UI.textDialog = () => {
-  const P = App.painter, ta = el('textarea', { id: 'tx', rows: 3, placeholder: 'Escribe aquí' });
-  const font = el('select', { id: 'tf' }, FONTS.map(f => el('option', { value: f }, f)));
-  let size = Math.round(P.h / 10), bold = false, italic = false, align = 'center';
-  UI.modal('Texto', [el('div', { class: 'row' }, el('label', { for: 'tx' }, 'Texto'), ta), el('div', { class: 'row' }, el('label', { for: 'tf' }, 'Tipografía'), font),
-    slider('Tamaño', size, 12, Math.round(P.h / 2), 1, v => { size = v; }, v => Math.round(v) + ' px'),
-    el('div', { class: 'ckrow' }, (() => { const c = el('input', { type: 'checkbox', id: 'tb1', onchange: () => { bold = c.checked; } }); return el('label', { class: 'ck', for: 'tb1' }, c, 'Negrita'); })(),
-      (() => { const c = el('input', { type: 'checkbox', id: 'ti1', onchange: () => { italic = c.checked; } }); return el('label', { class: 'ck', for: 'ti1' }, c, 'Cursiva'); })()),
-    seg([['left', 'Izquierda'], ['center', 'Centro'], ['right', 'Derecha']], align, v => { align = v; document.querySelectorAll('#overlay .seg button').forEach((b, i) => b.classList.toggle('on', ['left', 'center', 'right'][i] === v)); }),
-    el('p', { class: 'hint' }, 'Usa el color actual. Después podrás moverlo, escalarlo y girarlo.')],
-    [{ label: 'Cancelar', fn: () => { } }, { label: 'Añadir texto', primary: true, fn: () => { const t = ta.value.trim(); if (!t) { UI.toast('Escribe algo primero.'); return false; } addText({ text: t, font: font.value, size, bold, italic, align }); } }]);
-  setTimeout(() => ta.focus(), 60);
-};
+// ----- diálogos nuevos -----   (el de texto está en 09d_ui3.js)
 UI.templateDialog = () => {
   let close;
   close = UI.modal('Guías de personaje', [el('p', { class: 'hint' }, 'Se añade como una capa azul semitransparente para dibujar encima.'),
@@ -317,6 +328,14 @@ UI.p_brushes = () => {
   const b = App.curBrush(), S = (k, label, min, max, step, fmt) => slider(label, b[k] || 0, min, max, step, v => { App.setOv(k, v); UI.syncSide(); }, fmt || pct);
   const rows = [S('flow', 'Flujo', 0.01, 1, 0.01), S('sp', 'Espaciado', 0.02, 2, 0.01), S('smooth', 'Suavizado del trazo', 0, 0.95, 0.01), S('rope', 'Estabilizador de cuerda', 0, 1, 0.01),
     S('grain', 'Grano del lienzo', 0, 1, 0.01), S('sizeP', 'Presión cambia tamaño', 0, 1, 0.01), S('flowP', 'Presión cambia densidad', 0, 1, 0.01), S('duo', 'Dos colores', 0, 1, 0.01), S('drip', 'Goteo', 0, 1, 0.01)];
+  rows.push(S('hueJ', 'Variar el tono', 0, 0.5, 0.01), S('valJ', 'Variar el brillo', 0, 0.5, 0.01), S('satJ', 'Variar la saturación', 0, 0.5, 0.01));
+  if (b.bris) rows.push(S('bris', 'Número de cerdas', 4, 40, 1, v => String(Math.round(v))), S('brisDry', 'Se queda sin pintura al avanzar', 0, 2, 0.05, v => v.toFixed(2)));
+  if (b.tone) rows.push(S('toneP', 'Tamaño de la trama', 3, 40, 1, v => Math.round(v) + ' px'), S('toneA', 'Ángulo de la trama', 0, 90, 1, v => Math.round(v) + '°'));
+  if (b.eng === 'buf' || b.eng === 'erase' || b.eng === 'wc') {
+    const ds = el('select', { id: 'bdual', onchange: () => { App.setOv('dual', parseInt(ds.value, 10)); delete App.pv[cur]; UI.refreshPanel(); } }, [el('option', { value: 0, selected: !b.dual }, 'Ninguna')].concat(TIP_NAMES.map((n, i) => el('option', { value: i + 1, selected: b.dual === i + 1 }, n))));
+    rows.push(el('div', { class: 'row' }, el('label', { for: 'bdual' }, 'Segunda punta'), ds));
+    if (b.dual) rows.push(S('dualS', 'Escala de la segunda punta', 8, 256, 1, v => Math.round(v) + ' px'));
+  }
   if (b.tip === 0) rows.unshift(S('hard', 'Dureza del borde', 0, 0.98, 0.01));
   if (b.eng === 'wet') rows.push(S('load', 'Carga de pintura', 0, 1, 0.01), S('pick', 'Recoge color del lienzo', 0, 0.8, 0.01), S('imp', 'Relieve', 0, 1, 0.01));
   if (b.eng === 'wc') rows.push(S('diff', 'Difusión del agua', 0, 30, 1, v => String(Math.round(v))), S('edge', 'Borde húmedo', 0, 2, 0.05, v => v.toFixed(2)), S('gran', 'Granulado', 0, 1.5, 0.05, v => v.toFixed(2)));

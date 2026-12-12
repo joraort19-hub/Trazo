@@ -5,7 +5,8 @@ const BR_DEF = {
   grain: 0, grainP: .6, gk: 0, ginv: 0, round: 1, ang: 0, follow: 0, az: 0, angJ: 0, scat: 0, cnt: 1, sizeJ: 0, flowJ: 0,
   hueJ: 0, satJ: 0, valJ: 0, smooth: .15, tiltS: 0, tiltF: 0, tiltR: 0, taz: 0, rope: 0, drip: 0, duo: 0, lock: 0, blend: 'over', pig: 0,
   load: .6, loadVar: .5, pick: .2, imp: 0, thick: .5, dep: 0,
-  edge: 1, gran: .5, bloom: .5, diff: 0
+  edge: 1, gran: .5, bloom: .5, diff: 0,
+  bris: 0, brisW: 2.4, brisDry: 0, tone: 0, toneP: 8, toneA: 45, dual: 0, dualS: 48, dualK: 1
 };
 // puntas anchas: al seguir el trazo van atravesadas, como una brocha plana
 const TIP_PERP = { 2: 1, 3: 1, 11: 1, 19: 1 };

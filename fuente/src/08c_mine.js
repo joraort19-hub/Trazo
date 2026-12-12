@@ -76,7 +76,7 @@ const Mine = window.Mine = {
     const d = this._field(await blobToImg(file)), m = { id: 'mio-' + Date.now().toString(36), name: name.slice(0, 40), color: rgb2hex(d.col), rel: 1.6, k: 4 };
     const px = new Uint8ClampedArray(512 * 512 * 4);
     for (let i = 0; i < 512 * 512; i++) { const v = Math.round(d.f[i] * 255); px[i * 4] = px[i * 4 + 1] = px[i * 4 + 2] = v; px[i * 4 + 3] = 255; }
-    if (Store.ok) await Store.setBlob('surf:' + m.id, await pxToBlob(px, 512, 512));
+    if (Store.ok) await Store.setBlob('surf:' + m.id, await (await pxToBlob(px, 512, 512)).arrayBuffer());
     this.surfs.push(m); LS.set('mySurf', this.surfs);
     return this._addSurf(m, d.f);
   },
@@ -86,7 +86,7 @@ const Mine = window.Mine = {
     for (const m of this.surfs) {
       try {
         const b = await Store.getBlob('surf:' + m.id); if (!b) continue;
-        const im = await blobToImg(b), c = document.createElement('canvas'); c.width = c.height = 512;
+        const im = await blobToImg(b instanceof Blob ? b : new Blob([b], { type: 'image/png' })), c = document.createElement('canvas'); c.width = c.height = 512;
         const g = c.getContext('2d'); g.drawImage(im, 0, 0, 512, 512);
         const px = g.getImageData(0, 0, 512, 512).data, f = new Float32Array(512 * 512);
         for (let i = 0; i < f.length; i++) f[i] = px[i * 4] / 255;

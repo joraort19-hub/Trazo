@@ -65,13 +65,14 @@ def run(S):
     reset(); ev('()=>{__trazo.App.sym.mode="v";__trazo.App.applySym();T.brush("oleo-redondo","#b02020");T.dstroke(%s)}'%json.dumps(line(200,300,400,350,40,0.8))); S.wait(80)
     a=ev('()=>T.lpx(0,300,325)'); b=ev('()=>T.lpx(0,900,325)'); check(G,'la simetría también funciona con óleo', a[3]>150 and b[3]>150 and abs(a[0]-b[0])<30, [a,b])
     # ---- guías y vista en espejo ----
-    reset(); rect(300,200,500,400,A); h0=ev('()=>T.hash(true)'); s0=S.pg.screenshot()
-    ev('()=>{const P=T.P();P.guide.grid=60;P.guide.vp=2;__trazo.requestFrame()}'); S.wait(120); s1=S.pg.screenshot()
+    ev('()=>{const A=__trazo.App;A.set.adapt=false;if(A.q&&A.q.scale!==1){A.q.scale=1;__trazo.resize();}}')      # la calidad adaptable cambiaría la resolución entre dos capturas
+    reset(); rect(300,200,500,400,A); h0=ev('()=>T.hash(true)'); s0=S.grab()[0].tobytes()
+    ev('()=>{const P=T.P();P.guide.grid=60;P.guide.vp=2;__trazo.requestFrame()}'); S.wait(120); s1=S.grab()[0].tobytes()
     check(G,'cuadrícula y perspectiva: se ven en pantalla', s0!=s1)
     check(G,'las guías no salen en la imagen exportada', ev('()=>T.hash(true)')==h0)
-    ev('()=>{T.P().guide.on=false;__trazo.requestFrame()}'); S.wait(120); s2=S.pg.screenshot()
+    ev('()=>{T.P().guide.on=false;__trazo.requestFrame()}'); S.wait(120); s2=S.grab()[0].tobytes()
     check(G,'las guías se pueden ocultar', s2==s0, len(s2))
-    ev('()=>{T.P().guide.grid=0;T.P().guide.vp=0;T.P().guide.on=true;__trazo.App.view.flipX=true;__trazo.requestFrame()}'); S.wait(120); s3=S.pg.screenshot()
+    ev('()=>{T.P().guide.grid=0;T.P().guide.vp=0;T.P().guide.on=true;__trazo.App.view.flipX=true;__trazo.requestFrame()}'); S.wait(120); s3=S.grab()[0].tobytes()
     check(G,'ver en espejo cambia solo la vista, no el dibujo', s3!=s0 and ev('()=>T.hash(true)')==h0)
     ev('()=>{__trazo.App.view.flipX=false}')
     # ---- luz ----

@@ -1,7 +1,7 @@
 """Los 160 pinceles, uno por uno, con eventos de lápiz a 240 Hz; y las 40 superficies."""
 from lib import *
 def run_brushes(S):
-    ev=S.ev; G='Pinceles (160)'
+    ev=S.ev; G='Pinceles (186)'
     ids=ev('''()=>__trazo.BRUSHES.filter(b=>!b.mine).map(b=>[b.id,b.name,b.eng==="erase"?"bor":(b.eng==="wet"&&b.load<0.1)?"mez":b.cat,b.eng,b.scat||0])''')
     ev('()=>{T.clear();T.view1();T.resetOv();__trazo.App.set.quick=false;__trazo.App.set.lapse=false;}')
     n=120; wave=[[200+700*i/n, 400+50*math.sin(i/n*6.283), 0.15+0.75*math.sin(math.pi*i/n)**0.7] for i in range(n+1)]

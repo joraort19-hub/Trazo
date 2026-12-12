@@ -1,7 +1,9 @@
 // ---------- Painter: documento, capas, trazos, composición y deshacer ----------
 const BLEND_NAMES = ['Normal', 'Multiplicar', 'Trama', 'Superponer', 'Luz suave', 'Oscurecer', 'Aclarar', 'Añadir',
   'Sobreexponer', 'Subexponer', 'Luz fuerte', 'Diferencia', 'Color', 'Luminosidad'];
-const UNDO_MAX = 40, UNDO_BYTES = 200 * 1024 * 1024;
+// valores neutros de los ajustes de imagen (filtro y capas de ajuste)
+const ADJ_DEF = { hue: 0, sat: 1, bri: 0, con: 1, lb: 0, lw: 1, lg: 1, temp: 0, tint: 0, cs: 0, cm: 0, ch: 0, rep: 0, repFrom: [1, 0, 0], repTo: [0, 0, 1], gmap: 0, g0: [0, 0, 0], g1: [1, 1, 1] };
+const UNDO_MAX = 120, UNDO_BYTES = 200 * 1024 * 1024;
 
 class Painter {
   constructor(G, w, h) {
@@ -75,8 +77,10 @@ class Painter {
   _mkLayer(name) {
     const L = {
       id: this.nextId++, name: name || '', tex: mkTarget(this.gl, this.w, this.h, this.G.COL), h: null,
-      opacity: 1, blend: 0, visible: true, dirty: true, lock: false, clip: false, maskL: null, maskOn: true
+      opacity: 1, blend: 0, visible: true, _d: true, dAll: true, dt: null, lock: false, clip: false, maskL: null, maskOn: true
     };
+    // «dirty» sin zona concreta obliga a guardar la capa entera; _mark() anota solo los mosaicos tocados
+    Object.defineProperty(L, 'dirty', { get() { return L._d; }, set(v) { L._d = !!v; if (v) L.dAll = true; }, enumerable: false });
     if (!L.name) L.name = 'Capa ' + L.id;
     this.all.add(L); return L;
   }
@@ -185,6 +189,8 @@ class Painter {
   // ----- deshacer -----
   _push(e) {
     this.redo.forEach(x => this._freeEntry(x)); this.redo = [];
+    if (!e.label) e.label = this.label || (e.type === 'ls' ? 'Capas' : 'Cambio');
+    this.label = null;
     if (e.bytes == null) e.bytes = (e.r[2] - e.r[0]) * (e.r[3] - e.r[1]) * (this.G.COL.bpp + (e.hpatch ? this.G.HGT.bpp : 0));
     this.undo.push(e); this.undoBytes += e.bytes;
     while (this.undo.length > UNDO_MAX || (this.undoBytes > UNDO_BYTES && this.undo.length > 1)) {
@@ -213,9 +219,10 @@ class Painter {
     if (!L.tex) return;
     G.blit(L.tex, this.scratch, r); G.blit(e.patch, L.tex, pr, r[0], r[1]); G.blit(this.scratch, e.patch, r, 0, 0);
     if (e.hpatch && L.h) { G.blit(L.h, this.hs, r); G.blit(e.hpatch, L.h, pr, r[0], r[1]); G.blit(this.hs, e.hpatch, r, 0, 0); }
-    (L.owner || L).dirty = true; rUnion(this.dirty, r);
+    this._mark(L, r); rUnion(this.dirty, r);
   }
   _apply(e, back) {
+    if (e.meta) for (const k in e.meta) { const v = e.L[k]; e.L[k] = e.meta[k]; e.meta[k] = v; }      // datos de la capa que van con el paso (texto editable)
     if (e.type === 'px') this._swap(e);
     else { const s = back ? e.before : e.after; this.layers = s.list.slice(); this.active = s.active; this.dirty = this.full(); }
   }
@@ -232,7 +239,8 @@ class Painter {
 
   // ----- trazo -----
   _target() {
-    const L = this.layers[this.active]; if (!L || !L.visible) return null;
+    const L = this.layers[this.active]; if (!L || !L.visible || L.adj) return null;
+    if (this.resvOn) { if (!this.resv) { const T = mkTarget(this.gl, this.w, this.h, this.G.COL); this.G.clear(T, null, 1); this.resv = { tex: T, h: null, isMask: true, owner: null }; } return this.resv; }
     return (this.maskEdit && L.maskL) ? L.maskL : L;
   }
   beginStroke(b, color, op, color2) {
@@ -283,7 +291,8 @@ class Painter {
       gl.bindBuffer(gl.ARRAY_BUFFER, G.dabBuf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, st.data, 0, st.n * 12);
       G.bind(this.stroke.fbo, this.w, this.h, null, b.blend === 'max' ? 'max' : 'over');
       G.P.dab.use().f2('uDoc', this.w, this.h).tex('uTips', 0, G.tips, gl.TEXTURE_2D_ARRAY).tex('uPaper', 1, P.tex)
-        .f4('uGrain', b.grain, P.inv, b.gk || P.k, P.lod).f('uGinv', b.ginv);
+        .f4('uGrain', b.grain, P.inv, b.gk || P.k, P.lod).f('uGinv', b.ginv)
+        .f4('uTone', b.tone || 0, Math.max(2, b.toneP || 8), (b.toneA == null ? 45 : b.toneA) * Math.PI / 180, 0).f3('uDual', b.dual || 0, Math.max(4, b.dualS || 48), b.dualK == null ? 1 : b.dualK);
       gl.bindVertexArray(G.dabVAO); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, st.n); st.n = 0;
     }
     if (!rEmpty(st.fb)) {
@@ -305,8 +314,9 @@ class Painter {
   _flushWet() {
     const st = this.st, q = st.q; if (!q.length) return;
     const G = this.G, gl = this.gl, b = st.b, P = this.paper, L = st.L, w = this.w, h = this.h, PS = G.PICK;
-    const mixes = !(this.dry && b.load > 0.1);          // pintura seca: cubre sin mezclarse con lo de abajo
-    const load = !mixes ? 1 : (b.dep ? b.load * Math.exp(-st.len / b.dep) : b.load);
+    const wetK = b.load > 0.1 ? (this.dry ? 0 : this.wetness(st.L)) : 1;      // 1 = pintura fresca, 0 = ya seca (los difuminadores siempre mezclan)
+    const mixes = wetK > 0.03;          // pintura seca: cubre sin mezclarse con lo de abajo
+    const load = lerp(1, b.dep ? b.load * Math.exp(-st.len / b.dep) : b.load, wetK);
     const c2 = st.color2;
     for (let i = 0; i < q.length; i += 12) {
       const x = q[i], y = q[i + 1], r = q[i + 2], ang = q[i + 3], round = q[i + 4], mi = q[i + 11];
@@ -316,7 +326,7 @@ class Painter {
         const src = set[st.pi[mi]], dst = set[1 - st.pi[mi]];
         G.bind(dst.fbo, PS, PS, null, null);
         G.P.pick.use().tex('uLayer', 0, L.tex.t).tex('uPrev', 1, src.t).tex('mixbox_lut', 2, G.lut)
-          .f2('uCenter', x, y).f2('uRot', c, s).f2('uDoc', w, h).f('uRadius', r).f('uRound', round).f('uRate', st.first[mi] ? 1 : b.pick);
+          .f2('uCenter', x, y).f2('uRot', c, s).f2('uDoc', w, h).f('uRadius', r).f('uRound', round).f('uRate', st.first[mi] ? 1 : b.pick * wetK);
         G.quad(); st.pi[mi] = 1 - st.pi[mi]; st.first[mi] = false;
       }
       const R = r * 1.45 + 2, rc = rInt([x - R, y - R, x + R, y + R], w, h);
@@ -325,9 +335,9 @@ class Painter {
       gl.enable(gl.SCISSOR_TEST); gl.scissor(rc[0], rc[1], rc[2] - rc[0], rc[3] - rc[1]); gl.disable(gl.BLEND);
       G.P.dep.use().tex('uLayer', 0, L.tex.t).tex('uLayerH', 1, L.h.t).tex('uPick', 2, set[st.pi[mi]].t).tex('uPaper', 3, P.tex)
         .tex('uTips', 4, G.tips, gl.TEXTURE_2D_ARRAY).tex('mixbox_lut', 5, G.lut).tex('uNoise', 6, G.noise).tex('uSel', 7, this._selTex())
-        .f('uHasSel', this.selOn ? 1 : 0).f('uLock', st.lock).f('uDuo', b.duo || 0).f('uDry', mixes ? 0 : 1).f3('uColor2', c2[0], c2[1], c2[2])
+        .f('uHasSel', this.selOn ? 1 : 0).f('uLock', st.lock).f('uDuo', b.duo || 0).f('uDry', 1 - wetK).f3('uColor2', c2[0], c2[1], c2[2])
         .f2('uCenter', x, y).f2('uRot', c, s).f2('uDoc', w, h).f('uRadius', r).f('uRound', round).f('uTip', b.tip)
-        .f('uTipLod', Math.max(0, Math.log2(256 / (2 * r)))).f('uHard', b.hard).f('uFlow', q[i + 5]).f('uLoad', load).f('uLoadVar', mixes ? b.loadVar : 0)
+        .f('uTipLod', Math.max(0, Math.log2(256 / (2 * r)))).f('uHard', b.hard).f('uFlow', q[i + 5]).f('uLoad', load).f('uLoadVar', b.loadVar * wetK)
         .f('uImp', b.imp).f('uThick', b.thick).f('uContact', q[i + 6]).f('uGinv', b.ginv)
         .f3('uColor', q[i + 7], q[i + 8], q[i + 9]).f4('uGrain', b.grain, P.inv, b.gk || P.k, P.lod)
         .f2('uDir', Math.cos(q[i + 10]), Math.sin(q[i + 10])).f2('uSeed', st.seed + mi * 0.61, st.seed * 0.371 + 0.2);
@@ -344,7 +354,7 @@ class Painter {
     if (rEmpty(box)) { this.st = null; return; }
     if (st.wet) {
       this._push({ type: 'px', L: st.L, r: box, patch: this._patch(this.live, box, G.COL), hpatch: this._patch(this.hb, box, G.HGT) });
-      st.L.dirty = true; this.st = null; this._changed();
+      this._mark(st.L, box); (st.L.owner || st.L).wetAt = performance.now(); this.st = null; this._changed();
     } else if (st.b.eng === 'wc' && st.b.diff > 0 && !st.b.water) {
       st.box = rInt(st.bbox, this.w, this.h, Math.ceil(Math.sqrt(st.b.diff) * this._diffR(st.b) * 4) + 4);
       this.settle = { left: Math.round(st.b.diff), seed: Math.random() * 7 };
@@ -376,7 +386,7 @@ class Painter {
       e.hpatch = this._patch(L.h, box, G.HGT); G.blit(this.hs, L.h, box);
     }
     G.clear(this.stroke, box);
-    this._push(e); (L.owner || L).dirty = true; this.st = null; rUnion(this.dirty, box); this._changed();
+    this._push(e); this._mark(L, box); this.st = null; rUnion(this.dirty, box); this._changed();
   }
   cancelStroke() {
     const st = this.st; if (!st) return;
@@ -486,21 +496,21 @@ class Painter {
   beginXf(kind) {
     this.finishPending(); if (this.st) this.endStroke(); if (this.xf) this.cancelXf();
     const L = this.layers[this.active]; if (!L || !L.visible) return false;
-    this.xf = { L, kind: kind || 'move', m: [1, 0, 0, 1, 0, 0], f: { hue: 0, sat: 1, bri: 0, con: 1, blur: 0, sharp: 0 } };
+    this.xf = { L, kind: kind || 'move', m: [1, 0, 0, 1, 0, 0], f: Object.assign({ blur: 0, sharp: 0 }, ADJ_DEF) };
     this._xfRender(); return true;
   }
   static invM(m) { const det = m[0] * m[3] - m[1] * m[2] || 1e-9, a = m[3] / det, b = -m[1] / det, c = -m[2] / det, d = m[0] / det; return [a, b, 0, c, d, 0, -(a * m[4] + c * m[5]), -(b * m[4] + d * m[5]), 1]; }
-  _affine(srcTex, dst, m, sw, sh) {
+  _affine(srcTex, dst, m, sw, sh, hm) {
     const G = this.G; G.bind(dst.fbo, dst.w, dst.h, null, null);
-    G.P.affine.use().tex('uTex', 0, srcTex).m3('uM', Painter.invM(m)).f2('uSrc', sw || this.w, sh || this.h); G.quad();
+    G.P.affine.use().tex('uTex', 0, srcTex).m3('uM', hm || Painter.invM(m)).f2('uSrc', sw || this.w, sh || this.h); G.quad();
   }
   _xfRender() {
     const x = this.xf, G = this.G, L = x.L, w = this.w, h = this.h;
-    if (x.kind === 'move') this._affine(L.tex.t, this.live, x.m);
+    if (x.kind === 'move') this._affine(L.tex.t, this.live, x.m, 0, 0, x.hm);
     else {
       const f = x.f;
       G.bind(this.live.fbo, w, h, null, null);
-      G.P.adjust.use().tex('uTex', 0, L.tex.t).f4('uHSL', f.hue, f.sat, f.bri, f.con).f('uSharp', f.sharp).f2('uPx', 1 / w, 1 / h); G.quad();
+      this._adjU(G.P.adjust.use().tex('uTex', 0, L.tex.t), f, 1); G.quad();
       if (f.blur > 0.2) {
         const st = f.blur / 6;
         G.bind(this.scratch.fbo, w, h, null, null); G.P.blur.use().tex('uTex', 0, this.live.t).f2('uDir', st / w, 0); G.quad();
@@ -518,7 +528,7 @@ class Painter {
     G.blit(this.live, L.tex, full);
     if (x.kind === 'move' && L.h) {
       e.hpatch = this._patch(L.h, full, G.HGT);
-      this._affine(L.h.t, this.hs, x.m); G.blit(this.hs, L.h, full);
+      this._affine(L.h.t, this.hs, x.m, 0, 0, x.hm); G.blit(this.hs, L.h, full);
     }
     this.xf = null; this._push(e); L.dirty = true; this.dirty = full; this._changed();
   }
@@ -548,7 +558,17 @@ class Painter {
     G.P.layer.use().tex('uTex', 0, tex).tex('uClip', 1, clipTex || G.zero.t).tex('uLMask', 2, maskTex || G.zero.t)
       .f('uHasClip', clipTex ? 1 : 0).f('uHasLMask', maskTex ? 1 : 0).f('uOp', op).f('uTint', tint ? 0.8 : 0)
       .f3('uCol', tint ? tint[0] : 0, tint ? tint[1] : 0, tint ? tint[2] : 0);
+    return G.P.layer;
   }
+  // pasa al sombreador de ajustes todos sus valores (los que falten quedan neutros)
+  _adjU(prog, f, amt) {
+    const d = ADJ_DEF, v = k => f[k] == null ? d[k] : f[k], rf = f.repFrom || d.repFrom, rt = f.repTo || d.repTo, g0 = f.g0 || d.g0, g1 = f.g1 || d.g1;
+    prog.f4('uHSL', v('hue'), v('sat'), v('bri'), v('con')).f('uSharp', f.sharp || 0).f2('uPx', 1 / this.w, 1 / this.h)
+      .f3('uLev', v('lb'), v('lw'), v('lg')).f2('uBal', v('temp'), v('tint')).f3('uCurve', v('cs'), v('cm'), v('ch'))
+      .f4('uRep', rf[0], rf[1], rf[2], v('rep')).f3('uRepTo', rt[0], rt[1], rt[2]).f('uGmap', v('gmap')).f3('uG0', g0[0], g0[1], g0[2]).f3('uG1', g1[0], g1[1], g1[2]).f('uAmt', amt == null ? 1 : amt);
+    return prog;
+  }
+  _matU(prog, mat) { const a = this.light.az * Math.PI / 180; prog.f('uMat', mat || 0).f2('uLdir', Math.cos(a), Math.sin(a)).tex('uNoise', 6, this.G.noise); }
   _texOf(L) { const st = this.st; return ((st && !st.wet && st.L === L) || (this.xf && this.xf.L === L)) ? this.live.t : L.tex.t; }
   _maskOf(L) { if (!L.maskL || !L.maskOn) return null; const st = this.st; return (st && !st.wet && st.L === L.maskL) ? this.live.t : L.maskL.tex.t; }
   // lista de capas visibles con su opacidad, tinte y recorte
@@ -581,13 +601,19 @@ class Painter {
     const plan = this._plan();
     for (const it of plan) {
       const L = it.L, t = this._texOf(L), ct = it.clip ? this._texOf(it.clip) : null, mt = this._maskOf(L);
+      if (this.noexpHide && L.noexp) continue;      // calcos y guías de ejercicio: no salen al exportar
+      if (L.adj) {                    // capa de ajuste: cambia el color de todo lo que tiene debajo, sin tocar las capas
+        if (it.tint) continue;
+        G.bind(this.scratch.fbo, w, h, r, null); this._adjU(G.P.adjust.use().tex('uTex', 0, target.t), L.adj, it.op); G.quad(); G.blit(this.scratch, target, r);
+        continue;
+      }
       if (L.blend === 0 || transparent || it.tint) {
         G.bind(target.fbo, w, h, r, 'over');
-        this._layerProg(t, it.op, ct, mt, it.tint); G.quad();
+        this._matU(this._layerProg(t, it.op, ct, mt, it.tint), it.tint ? 0 : L.mat); G.quad();
       } else {
         G.bind(this.scratch.fbo, w, h, r, null);
         G.P.blend.use().tex('uDst', 0, target.t).tex('uTex', 1, t).tex('uClip', 2, ct || G.zero.t).tex('uLMask', 3, mt || G.zero.t)
-          .f('uHasClip', ct ? 1 : 0).f('uHasLMask', mt ? 1 : 0).f('uOp', it.op).i('uMode', L.blend); G.quad();
+          .f('uHasClip', ct ? 1 : 0).f('uHasLMask', mt ? 1 : 0).f('uOp', it.op).i('uMode', L.blend); this._matU(G.P.blend, L.mat); G.quad();
         G.blit(this.scratch, target, r);
       }
     }
@@ -628,7 +654,7 @@ class Painter {
     G.P.view.use().tex('uComp', 0, this.comp.t).tex('uH', 1, this.hc ? this.hc.t : G.zero.t).tex('uPaper', 2, P.tex)
       .tex('uSel', 3, o.ui && this.selOn ? this.sel.t : G.zero.t).tex('uWetT', 4, this.wetT ? this.wetT.t : G.zero.t)
       .m3('uInv', inv).f2('uDoc', this.w, this.h).f2('uVp', vw, vh).f('uFlip', flip).f('uZoom', zoom).f('uHasH', this.hc && on ? 1 : 0)
-      .f('uHasSel', o.ui && this.selOn ? 1 : 0).f('uFlipX', o.flipX ? 1 : 0).f('uHasWet', this.wetT && o.ui ? 1 : 0)
+      .f('uHasSel', o.ui && this.selOn ? 1 : 0).f('uFlipX', o.flipX ? 1 : 0).f('uHasWet', this.wetT && o.ui ? 1 : 0).f('uVM', o.ui ? (this.viewMode || 0) : 0)
       .f4('uPaperP', P.inv, P.rel * on * Lt.gain, P.ao * on, 0).f3('uBg', this.bg[0], this.bg[1], this.bg[2]).f3('uRel', this.impGain * Lt.gain, Lt.gloss, 0)
       .f3('uLight', ce * Math.cos(az), ce * Math.sin(az), Math.sin(el)).f3('uLightCol', lc[0], lc[1], lc[2])
       .f4('uFx', F.vig * fx, F.grain * fx, F.aged * fx, F.crack * fx).f4('uFrame', F.frame * fx, F.frameCol[0], F.frameCol[1], F.frameCol[2])
@@ -678,6 +704,20 @@ class Painter {
     G.P.util.use().tex('uTex', 0, this.comp.t).i('uMode', 5).f2('uPoint', clamp(x / this.w, 0, 1), clamp(y / this.h, 0, 1)).f('uOp', 1); G.quad();
     const px = this._read(1, 1); return [px[0] / 255, px[1] / 255, px[2] / 255];
   }
+  // color promedio de un cuadro de lado 2r+1; layerOnly: mira solo la capa activa (sin papel)
+  pickAvg(x, y, r, layerOnly) {
+    if (!r && !layerOnly) return this.pickColor(x, y);
+    this._settleAll(); this.composite();
+    const G = this.G, n = 2 * r + 1, L = this.layers[this.active], T = this._tmp8(this.w, this.h);
+    const x0 = clamp(Math.round(x) - r, 0, this.w - 1), y0 = clamp(Math.round(y) - r, 0, this.h - 1), w = Math.min(n, this.w - x0), h = Math.min(n, this.h - y0);
+    G.bind(T.fbo, this.w, this.h, [x0, y0, x0 + w, y0 + h], null);
+    G.P.util.use().tex('uTex', 0, layerOnly && L ? L.tex.t : this.comp.t).i('uMode', layerOnly ? 2 : 0).f('uOp', 1); G.quad();
+    const px = new Uint8Array(w * h * 4); this.gl.readPixels(x0, y0, w, h, this.gl.RGBA, this.gl.UNSIGNED_BYTE, px);
+    let a = 0, c = [0, 0, 0];
+    for (let i = 0; i < px.length; i += 4) { const k = layerOnly ? px[i + 3] / 255 : 1; a += k; c[0] += px[i] * k; c[1] += px[i + 1] * k; c[2] += px[i + 2] * k; }
+    if (a < 0.01) return null;
+    return [c[0] / a / 255, c[1] / a / 255, c[2] / a / 255];
+  }
   layerThumb(L, tw, th, mask) {
     const G = this.G, T = mkTarget(this.gl, tw, th, G.RGBA8, { nearest: true }), pc = this.paper.color;
     G.bind(T.fbo, tw, th, null, null);
@@ -687,6 +727,38 @@ class Painter {
     const px = this._read(tw, th); freeTarget(this.gl, T);
     if (mask) for (let i = 0; i < px.length; i += 4) { px[i + 1] = px[i + 2] = px[i]; px[i + 3] = 255; }
     return new ImageData(px, tw, th);
+  }
+  // la pintura al óleo se va secando: con «dryMin» minutos, a los pocos minutos de no tocar la capa ya no se mezcla
+  wetness(L) {
+    L = L.owner || L;
+    if (!this.dryMin) return 1;
+    if (L.wetAt == null) return 0;
+    return clamp(1 - (performance.now() - L.wetAt) / (this.dryMin * 60000), 0, 1);
+  }
+  rewet(L) { (L.owner || L).wetAt = performance.now(); }
+  // anota qué mosaicos de 512 px cambiaron, para guardar solo esos
+  _mark(L, r) {
+    L = L.owner || L; L._d = true;
+    if (!r) { L.dAll = true; return; }
+    if (L.dAll) return;
+    if (!L.dt) L.dt = new Set();
+    const x0 = Math.max(0, r[0]) >> 9, y0 = Math.max(0, r[1]) >> 9, x1 = Math.min(this.w - 1, r[2] - 1) >> 9, y1 = Math.min(this.h - 1, r[3] - 1) >> 9;
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) L.dt.add(x + y * 64);
+  }
+  readTile(L, kind, x, y, w, h) {
+    const G = this.G, T = this._tmp8(this.w, this.h), gl = this.gl;
+    G.bind(T.fbo, this.w, this.h, [x, y, x + w, y + h], null);
+    G.P.util.use().tex('uTex', 0, kind === 'h' ? L.h.t : kind === 'm' ? L.maskL.tex.t : L.tex.t).i('uMode', kind === 'h' ? 6 : 2).f('uOp', 1); G.quad();
+    const px = new Uint8Array(w * h * 4); gl.readPixels(x, y, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px); return px;
+  }
+  writeTile(L, kind, x, y, w, h, px) {
+    const gl = this.gl, G = this.G, t = this._upload(px, w, h, 'nearest');
+    if (kind === 'h') this.ensureH(L);
+    if (kind === 'm' && !L.maskL) this._mkMask(L);
+    const dst = kind === 'h' ? L.h : kind === 'm' ? L.maskL.tex : L.tex;
+    G.bind(dst.fbo, this.w, this.h, null, null); gl.viewport(x, y, w, h);
+    G.P.util.use().tex('uTex', 0, t).i('uMode', kind === 'h' ? 7 : 3).f('uOp', 1); G.quad();
+    gl.deleteTexture(t); this.dirty = this.full();
   }
   // kind: 'c' color, 'h' relieve, 'm' máscara
   readLayer(L, kind) {
@@ -705,4 +777,134 @@ class Painter {
     G.P.util.use().tex('uTex', 0, t).i('uMode', kind === 'h' ? 7 : 3).f('uOp', 1); G.quad();
     gl.deleteTexture(t); this.dirty = this.full();
   }
+}
+
+// nombre de cada paso del historial
+{
+  const LB = { addLayer: 'Capa nueva', deleteLayer: 'Borrar capa', clearLayer: 'Vaciar capa', duplicateLayer: 'Duplicar capa', mergeDown: 'Fusionar capas', moveLayer: 'Mover capa',
+    removeMask: 'Máscara', fillMask: 'Relleno', selToLayer: 'Selección a capa' };
+  for (const k in LB) { const f = Painter.prototype[k]; Painter.prototype[k] = function (...a) { if (!this.label) this.label = LB[k]; try { return f.apply(this, a); } finally { this.label = null; } }; }
+  const fa = Painter.prototype.fillArea; Painter.prototype.fillArea = function (c, erase, op) { if (!this.label) this.label = erase ? 'Borrar selección' : 'Rellenar selección'; try { return fa.call(this, c, erase, op); } finally { this.label = null; } };
+  const ax = Painter.prototype.applyXf; Painter.prototype.applyXf = function () { if (!this.label) this.label = this.xf && this.xf.kind === 'filter' ? 'Ajustes de imagen' : 'Transformar'; try { return ax.call(this); } finally { this.label = null; } };
+  const cs = Painter.prototype.cancelStroke; Painter.prototype.cancelStroke = function () { this.label = null; return cs.call(this); };
+  // salta a un punto del historial: n = pasos hechos que deben quedar
+  Painter.prototype.jump = function (n) {
+    let g = 400;
+    while (this.undo.length > n && g-- > 0) if (!this.doUndo()) break;
+    while (this.undo.length < n && this.redo.length && g-- > 0) if (!this.doRedo()) break;
+    return this.undo.length;
+  };
+}
+
+// reserva (líquido de enmascarar): lo pintado se resta de la selección, así que el color ya no entra ahí
+Painter.prototype.applyReserve = function () {
+  const T = this.resv; if (!T) return false;
+  this.finishPending(); if (this.st) this.endStroke();
+  const e = this.undo[this.undo.length - 1];
+  if (e && e.L === T) { this.undo.pop(); this.undoBytes -= e.bytes; this._freeEntry(e); }
+  if (!this.selOn) this.selectAll();
+  this.G.bind(this.sel.fbo, this.w, this.h, null, 'mulA');
+  this.G.P.util.use().tex('uTex', 0, T.tex.t).i('uMode', 0).f('uOp', 1); this.G.quad();
+  this.G.clear(T.tex, null, 1); this.dirty = this.full(); return true;
+};
+
+// capa de ajuste: no tiene pintura; aplica sus valores a todo lo que hay debajo
+Painter.prototype.addAdjLayer = function (adj) {
+  if (this.layers.length >= this.maxLayers) return false;
+  this.label = 'Capa de ajuste';
+  if (!this.addLayer()) return false;
+  const L = this.layers[this.active]; L.name = 'Ajuste'; L.adj = Object.assign({}, adj || {}); this.dirty = this.full(); this._changed(); return true;
+};
+
+// ----- selección avanzada, estilos de capa y lectura de lo seleccionado -----
+Painter.prototype._selDone = function () { this.selOn = true; this.selBox = this.full(); this.dirty = this.full(); };
+Painter.prototype._blur2 = function (A, B, px) {          // desenfoca A usando B de apoyo; el resultado queda en A
+  const G = this.G, w = this.w, h = this.h, st = Math.max(0.15, px / 6);
+  G.bind(B.fbo, w, h, null, null); G.P.blur.use().tex('uTex', 0, A.t).f2('uDir', st / w, 0); G.quad();
+  G.bind(A.fbo, w, h, null, null); G.P.blur.use().tex('uTex', 0, B.t).f2('uDir', 0, st / h); G.quad();
+};
+Painter.prototype.selFeather = function (px) {
+  if (!this.selOn) return false;
+  const T = mkTarget(this.gl, this.w, this.h, this.G.HGT); this._blur2(this.sel, T, px); freeTarget(this.gl, T); this._selDone(); return true;
+};
+Painter.prototype.selGrow = function (px) {               // px > 0 expande, px < 0 contrae
+  if (!this.selOn || !px) return false;
+  const G = this.G, T = mkTarget(this.gl, this.w, this.h, G.HGT); this._blur2(this.sel, T, Math.abs(px) * 1.16);
+  G.bind(T.fbo, this.w, this.h, null, null); G.P.util.use().tex('uTex', 0, this.sel.t).i('uMode', 14).f3('uCol', px > 0 ? 0.03 : 0.87, px > 0 ? 0.13 : 0.97, 0).f('uOp', 1); G.quad();
+  G.blit(T, this.sel, this.full()); freeTarget(this.gl, T); this._selDone(); return true;
+};
+Painter.prototype.selFromLayer = function () {
+  const L = this.layers[this.active]; if (!L || L.adj) return false;
+  this._settleAll(); this._ensureSel();
+  this.G.bind(this.sel.fbo, this.w, this.h, null, null); this.G.P.util.use().tex('uTex', 0, L.tex.t).i('uMode', 11).f('uOp', 1); this.G.quad();
+  this._selDone(); return true;
+};
+Painter.prototype.selByColor = function (rgb, tol) {
+  this._settleAll(); this.composite(); this._ensureSel();
+  this.G.bind(this.sel.fbo, this.w, this.h, null, null); this.G.P.util.use().tex('uTex', 0, this.comp.t).i('uMode', 15).f3('uCol', rgb[0], rgb[1], rgb[2]).f('uOp', Math.max(0.02, tol)); this.G.quad();
+  this._selDone(); return true;
+};
+// píxeles de la capa activa dentro de la selección (o toda la capa): { px, x, y, w, h } con alfa sin premultiplicar
+Painter.prototype.readSelected = function () {
+  const L = this.layers[this.active]; if (!L || L.adj) return null;
+  this._settleAll();
+  const G = this.G, w = this.w, h = this.h, T = this._tmp8(w, h), box = this.selOn && this.selBox ? rInt(this.selBox, w, h) : this.full();
+  let src = L.tex.t;
+  if (this.selOn) { G.bind(this.scratch.fbo, w, h, box, null); G.P.mul.use().tex('uTex', 0, L.tex.t).tex('uAux', 1, this.sel.t).f('uOp', 1); G.quad(); src = this.scratch.t; }
+  G.bind(T.fbo, w, h, box, null); G.P.util.use().tex('uTex', 0, src).i('uMode', 2).f('uOp', 1); G.quad();
+  const bw = box[2] - box[0], bh = box[3] - box[1], px = new Uint8ClampedArray(bw * bh * 4);
+  this.gl.readPixels(box[0], box[1], bw, bh, this.gl.RGBA, this.gl.UNSIGNED_BYTE, px);
+  // recorta a lo que de verdad tiene pintura
+  let x0 = bw, y0 = bh, x1 = -1, y1 = -1;
+  for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++) if (px[(y * bw + x) * 4 + 3] > 2) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  if (x1 < 0) return null;
+  const cw = x1 - x0 + 1, ch = y1 - y0 + 1, out = new Uint8ClampedArray(cw * ch * 4);
+  for (let y = 0; y < ch; y++) out.set(px.subarray(((y + y0) * bw + x0) * 4, ((y + y0) * bw + x0 + cw) * 4), y * cw * 4);
+  return { px: out, x: box[0] + x0, y: box[1] + y0, w: cw, h: ch };
+};
+// estilo de capa: crea debajo una capa nueva con el contorno, la sombra o el resplandor de la capa activa
+Painter.prototype.styleLayer = function (kind, o) {
+  const G = this.G, w = this.w, h = this.h, src = this.layers[this.active];
+  if (!src || src.adj || this.layers.length >= this.maxLayers) return false;
+  this._settleAll(); o = o || {};
+  let A = mkTarget(this.gl, w, h, G.COL), B = mkTarget(this.gl, w, h, G.COL);
+  G.bind(A.fbo, w, h, null, null); G.P.util.use().tex('uTex', 0, src.tex.t).i('uMode', 11).f('uOp', 1); G.quad();
+  if (kind === 'outline') {
+    this._blur2(A, B, Math.max(1, o.size || 6) * 1.16);
+    G.bind(B.fbo, w, h, null, null); G.P.util.use().tex('uTex', 0, A.t).i('uMode', 14).f3('uCol', 0.03, 0.13, 0).f('uOp', 1); G.quad(); const t = A; A = B; B = t;
+  } else if (kind === 'shadow') {
+    this._blur2(A, B, Math.max(0.5, o.blur == null ? 14 : o.blur));
+    this._affine(A.t, B, [1, 0, 0, 1, o.dx == null ? 14 : o.dx, o.dy == null ? 18 : o.dy]); const t = A; A = B; B = t;
+  } else this._blur2(A, B, Math.max(2, o.size || 30));
+  const idx = this.active, c = o.color || [0, 0, 0];
+  this.label = kind === 'outline' ? 'Contorno' : kind === 'shadow' ? 'Sombra' : 'Resplandor';
+  if (!this.addLayer(true)) { freeTarget(this.gl, A); freeTarget(this.gl, B); return false; }
+  const L = this.layers[this.active];
+  L.name = (kind === 'outline' ? 'Contorno de ' : kind === 'shadow' ? 'Sombra de ' : 'Resplandor de ') + src.name;
+  G.bind(L.tex.fbo, w, h, null, null); G.P.util.use().tex('uTex', 0, A.t).i('uMode', 10).f3('uCol', c[0], c[1], c[2]).f('uOp', kind === 'glow' ? 1.7 : 1); G.quad();
+  if (kind === 'shadow') L.opacity = o.op == null ? 0.5 : o.op;
+  if (kind === 'glow') L.opacity = o.op == null ? 0.9 : o.op;
+  L.dirty = true; freeTarget(this.gl, A); freeTarget(this.gl, B);
+  this.setActive(this.layers.indexOf(src)); this.dirty = this.full(); this._changed(); return true;
+};
+Painter.prototype.setXfH = function (hm) { if (this.xf) { this.xf.hm = hm; this._xfRender(); } };
+
+// al duplicar una capa se llevan también sus datos extra (texto editable, material, ajuste, duración)
+{
+  const dl = Painter.prototype.duplicateLayer;
+  Painter.prototype.duplicateLayer = function (i) {
+    const o = this.layers[i], ok = dl.call(this, i);
+    if (ok && o) { const L = this.layers[this.active]; if (o.text) L.text = Object.assign({}, o.text); if (o.adj) L.adj = Object.assign({}, o.adj); if (o.mat) L.mat = o.mat; if (o.hold) L.hold = o.hold; if (o.noexp) L.noexp = true; }
+    return ok;
+  };
+}
+
+// al exportar no salen las capas marcadas «no exportar» (calcos, guías de ejercicio)
+for (const fn of ['exportPixels', 'exportTransparent']) {
+  const f0 = Painter.prototype[fn];
+  Painter.prototype[fn] = function () {
+    if (!this.layers.some(L => L.noexp && L.visible)) return f0.apply(this, arguments);
+    this.noexpHide = true; this.dirty = this.full();
+    try { return f0.apply(this, arguments); } finally { this.noexpHide = false; this.dirty = this.full(); }
+  };
 }

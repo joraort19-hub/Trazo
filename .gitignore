@@ -1,0 +1,4 @@
+fuente/pruebas/out/
+__pycache__/
+*.pyc
+fuente/dist/
