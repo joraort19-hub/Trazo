@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Trazo, estudio de pintura</title>
-<meta name="claude:search" content="Trazo es un estudio de dibujo y pintura para iPad con Apple Pencil. Se pinta sobre un lienzo con 160 pinceles (lápices, carbón, tintas, óleos con relieve, acrílicos, acuarelas, aerógrafos, texturas) y 40 lienzos y papeles, con capas, mezcla de pigmentos, galería y exportación a PNG. Interfaz oscura en español con barra superior y paneles. Parecido a una app de pintura digital o cuaderno de bocetos.">
+<meta name="claude:search" content="Trazo es un estudio de dibujo y pintura para iPad con Apple Pencil. Se pinta sobre un lienzo con 160 pinceles (lápices, carbón, tintas, óleos con relieve, acrílicos, acuarelas, aerógrafos, texturas) y 40 lienzos y papeles, con capas y máscaras, selección, relleno, simetría, animación, mezcla de pigmentos, galería y exportación a PNG, PSD y vídeo. Interfaz oscura en español con barra superior y paneles. Parecido a una app de pintura digital o cuaderno de bocetos.">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -18,11 +18,15 @@
 <body>
 <div id="app">
   <canvas id="view"></canvas>
+  <canvas id="pred"></canvas>
+  <svg id="rubber" aria-hidden="true"><polyline fill="none"></polyline></svg>
   <div id="cursor"></div>
   <div id="loupe"></div>
   <header id="top"></header>
   <aside id="side" aria-label="Tamaño y opacidad del pincel"></aside>
   <div id="panel" class="panel" hidden></div>
+  <div id="ctx" hidden></div>
+  <button id="showui" type="button" hidden>Mostrar herramientas</button>
   <div id="overlay" hidden></div>
   <div id="toast" role="status" hidden></div>
   <div id="boot">Preparando el estudio…</div>

@@ -8,6 +8,7 @@ def js_bundle(extra=()):
     parts = [rd('vendor/package/mixbox.js')]
     body = []
     for f in sorted(glob.glob(os.path.join(ROOT, 'src', '*.js'))):
+        if os.path.basename(f) == 'sw.js': continue   # el service worker va en su propio archivo
         body.append('// ==== %s ====\n' % os.path.basename(f) + open(f, encoding='utf-8').read())
     for e in extra: body.append(e)
     parts.append('(function(){\n"use strict";\n' + '\n'.join(body) + '\n})();')
@@ -22,7 +23,7 @@ if __name__ == '__main__':
         open(os.path.join(ROOT, 'test', 'out', 'test.html'), 'w', encoding='utf-8').write(html)
         print('test.html', len(html))
     else:
-        ver = 'v0.1'
+        ver = 'v0.2'
         tpl = rd('src/index.html'); css = rd('src/style.css')
         def page(flags, head_extra):
             js = 'window.__VER=%s;%s\n' % (json.dumps(ver), flags) + js_bundle()

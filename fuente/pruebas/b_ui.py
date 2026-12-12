@@ -1,0 +1,133 @@
+"""Interfaz: paneles, barra de contexto, diálogos, modo zurdo, botones grandes y desbordes."""
+from lib import *
+G='Interfaz'
+OVER='''()=>{const bad=[];const chk=(root)=>{if(!root||root.hidden)return;const pr=root.getBoundingClientRect();root.querySelectorAll('*').forEach(e=>{const cs=getComputedStyle(e);if(cs.display==='none'||e.closest('.chips'))return;const r=e.getBoundingClientRect();if(r.width===0)return;
+  if(e.scrollWidth>e.clientWidth+2&&cs.overflowX==='visible'&&e.clientWidth>0&&!/^(INPUT|SELECT|TEXTAREA|CANVAS|IMG|svg|path)$/i.test(e.tagName))bad.push('desborda:'+(e.className||e.tagName));
+  if(r.right>pr.right+1.5||r.left<pr.left-1.5)bad.push('fuera:'+(e.className||e.tagName));});
+  if(pr.right>innerWidth+1||pr.left<-1||pr.bottom>innerHeight+1||pr.top<-1)bad.push('panel fuera de pantalla');};
+  chk(document.querySelector('#panel'));chk(document.querySelector('#ctx'));chk(document.querySelector('#overlay .modal'));return [...new Set(bad)].slice(0,8)}'''
+PANELS=[('brushes','Pinceles'),('surface','Lienzos y papeles'),('layers','Capas'),('color','Color'),('menu','Más'),('tools','Herramientas'),('pen','Lápiz y precisión'),('guides','Simetría y guías'),('finish','Luz y acabado'),('adjust','Ajustes de imagen'),('canvas','Lienzo'),('export','Exportar y copias'),('man','Maniquí')]
+def run(S, tag='horizontal'):
+    ev=S.ev; g=G+' ('+tag+')'
+    ev('()=>{T.clear();T.resetOv();__trazo.App.set.lefty=false;__trazo.App.set.big=false;__trazo.UI.applyChrome();__trazo.fitView();}')
+    ev('()=>{T.brush("oleo-plano","#1d4e9e");T.dstroke(%s)}'%json.dumps(line(300,300,700,400,40,0.8))); S.wait(100)
+    for pid,title in PANELS:
+        ev('(n)=>__trazo.UI.openPanel(n)',pid); S.wait(700 if pid in ('brushes','surface') else 220)
+        r=ev('()=>{const p=document.querySelector("#panel");const h=p.querySelector("h2");return {vis:!p.hidden,title:h&&h.textContent,kids:p.querySelectorAll("button,input,select").length}}'); ov=ev(OVER)
+        check(g,'panel «%s»: abre con sus controles'%title, r['vis'] and r['title']==title and r['kids']>=3, r)
+        check(g,'panel «%s»: nada se sale ni se corta'%title, ov==[], ov)
+        if tag=='horizontal': S.pg.screenshot(path=OUT+'p_%s.png'%pid)
+        ev('()=>__trazo.UI.closePanel()')
+    check(g,'cerrar «Ajustes de imagen» sin aplicar cancela el filtro', ev('()=>!T.P().xf&&T.st().tool==="paint"'))
+    ev('()=>__trazo.UI.openPanel("man")'); S.wait(150); ev('()=>{[...document.querySelectorAll("#panel .acts button")].find(b=>b.textContent==="Correr").click()}'); S.wait(150)
+    check(g,'maniquí: elegir una pose actualiza la figura y los deslizadores', ev('()=>window.Man.pose.kneeR')==85 and ev('()=>document.querySelectorAll("#panel input[type=range]").length')==19)
+    ev('()=>{[...document.querySelectorAll("#panel button")].find(b=>b.textContent==="Añadir al lienzo").click()}'); S.wait(150)
+    check(g,'maniquí: «Añadir al lienzo» crea la capa y abre la barra de transformar', ev('()=>T.P().layers[T.P().active].name')=='Maniquí' and ev('()=>!document.querySelector("#ctx").hidden'))
+    ev('()=>{__trazo.Xf.cancel();T.P().doUndo();window.Man.set(0);}')
+    # barra de contexto por herramienta
+    for tool,ttl in [('fill','Relleno'),('grad','Degradado'),('selrect','Selección'),('lasso','Selección'),('wand','Selección')]:
+        ev('(t)=>__trazo.App.setTool(t)',tool); S.wait(60); r=ev('()=>{const c=document.querySelector("#ctx");return [!c.hidden,c.querySelector(".cttl")&&c.querySelector(".cttl").textContent]}'); ov=ev(OVER)
+        check(g,'herramienta «%s»: muestra sus opciones abajo, sin desbordes'%tool, r==[True,ttl] and ov==[], [r,ov])
+    ev('()=>__trazo.App.startMove()'); S.wait(60); r=ev('()=>document.querySelector("#ctx .cttl").textContent'); ov=ev(OVER)
+    check(g,'transformar: barra con escala, giro, voltear, aplicar y cancelar', r=='Transformar' and ov==[] and ev('()=>document.querySelectorAll("#ctx button").length')==4, [r,ov])
+    if tag=='horizontal': S.pg.screenshot(path=OUT+'p_ctx_move.png')
+    ev('()=>{[...document.querySelectorAll("#ctx button")].find(b=>b.textContent==="Cancelar").click()}'); S.wait(50)
+    check(g,'transformar: «Cancelar» cierra la barra y vuelve al pincel', ev('()=>document.querySelector("#ctx").hidden&&T.st().tool==="paint"'))
+    ev('()=>__trazo.App.setTool("fill")'); ev('()=>{[...document.querySelectorAll("#ctx button")].find(b=>b.textContent==="Listo").click()}'); check(g,'«Listo» vuelve al pincel', ev('()=>T.st().tool')=='paint')
+    ev('()=>window.Anim.toggle(true)'); S.wait(80); ov=ev(OVER); check(g,'animación: la línea de tiempo cabe en pantalla', ov==[], ov)
+    if tag=='horizontal': S.pg.screenshot(path=OUT+'p_ctx_anim.png')
+    ev('()=>window.Anim.toggle(false)')
+    # diálogos
+    ev('()=>__trazo.UI.textDialog()'); S.wait(120); ov=ev(OVER); r=ev('()=>document.querySelectorAll("#overlay select option").length')
+    check(g,'diálogo de texto: 18 tipografías y sin desbordes', r==18 and ov==[], [r,ov])
+    ev('()=>{document.querySelector("#tx").value="Hola";[...document.querySelectorAll("#overlay .mact button")].find(b=>b.textContent==="Añadir texto").click()}'); S.wait(120)
+    check(g,'diálogo de texto: «Añadir texto» crea la capa', ev('()=>T.P().layers.length')==2 and ev('()=>T.P().layers[1].name')=='Texto: Hola'); ev('()=>__trazo.Xf.apply()')
+    ev('()=>__trazo.UI.templateDialog()'); S.wait(100); ov=ev(OVER); r=ev('()=>document.querySelectorAll("#overlay .opt").length'); check(g,'guías de personaje: 5 opciones', r==5 and ov==[], [r,ov])
+    ev('()=>document.querySelector("#overlay .opt").click()'); S.wait(100); check(g,'guías de personaje: elegir una la añade', ev('()=>T.P().layers.length')==3)
+    ev('()=>__trazo.UI.newDialog()'); S.wait(100); ov=ev(OVER); r=ev('()=>[...document.querySelectorAll("#overlay .opt b")].map(b=>b.textContent)')
+    check(g,'lienzo nuevo: incluye tamaños para imprimir', len(r)==11 and any('A4' in x for x in r) and any('Carta' in x for x in r) and ov==[], [r,ov])
+    if tag=='horizontal': S.pg.screenshot(path=OUT+'p_new.png')
+    ev('()=>document.querySelector("#overlay .x").click()')
+    # pinceles: favoritos, recientes, buscador
+    ev('()=>{__trazo.App.fav=[];__trazo.UI._bq="";__trazo.App.brushCat=null;__trazo.UI.openPanel("brushes")}'); S.wait(400)
+    ev('()=>document.querySelector("#panel .bitem .star").click()'); S.wait(200); fav=ev('()=>__trazo.App.fav.length')
+    ev('()=>{[...document.querySelectorAll("#panel .chip")].find(c=>c.textContent.includes("Favoritos")).click()}'); S.wait(300); n=ev('()=>document.querySelectorAll("#panel .bitem").length')
+    check(g,'pinceles: la estrella guarda un favorito y aparece en su pestaña', fav==1 and n==1, [fav,n])
+    ev('()=>{const i=document.querySelector("#bq");i.value="acuarela";i.dispatchEvent(new Event("input"))}'); S.wait(300); nm=ev('()=>[...document.querySelectorAll("#panel .bitem span")].map(s=>s.textContent)')
+    check(g,'pinceles: el buscador filtra por nombre', len(nm)>=5 and all('cuarela' in x for x in nm), nm[:4])
+    ev('()=>{const i=document.querySelector("#bq");i.value="zzzz";i.dispatchEvent(new Event("input"))}'); S.wait(100)
+    check(g,'pinceles: búsqueda sin resultados lo dice claro', ev('()=>document.querySelector("#panel .blist").textContent').startswith('Ningún pincel'))
+    ev('()=>{__trazo.UI._bq="";__trazo.App.setBrush("lapiz-hb");__trazo.App.setBrush("oleo-plano");__trazo.App.brushCat="rec";__trazo.UI.refreshPanel()}'); S.wait(300)
+    nm=ev('()=>[...document.querySelectorAll("#panel .bitem span")].map(s=>s.textContent)'); check(g,'pinceles: «Recientes» muestra los últimos usados', nm[:2]==['Óleo plano','Lápiz HB'] or (len(nm)>=2 and 'plano' in nm[0]), nm[:3])
+    ev('()=>{__trazo.App.brushCat=null;document.querySelector("#panel details").open=true;}'); S.wait(100); r=ev('()=>[...document.querySelectorAll("#panel details .row label")].map(l=>l.textContent)')
+    check(g,'pinceles: ajustes con estabilizador, dos colores y goteo', all(x in r for x in ['Estabilizador de cuerda','Dos colores','Goteo','Suavizado del trazo']), r)
+    ov=ev(OVER); check(g,'pinceles: ajustes abiertos sin desbordes', ov==[], ov)
+    if tag=='horizontal': S.pg.screenshot(path=OUT+'p_brushes_set.png')
+    ev('()=>__trazo.UI.closePanel()')
+    # color: segundo color, armonías y mezcla de pigmento
+    ev('()=>{__trazo.App.setColor([0.05,0.15,0.8]);__trazo.App.color2=[0.98,0.85,0.05];__trazo.UI.openPanel("color")}'); S.wait(200)
+    r=ev('()=>{const rows=[...document.querySelectorAll("#panel .swrow")];return rows.map(x=>x.querySelectorAll(".pc").length)}')
+    mix=ev('()=>{const h=[...document.querySelectorAll("#panel h3")].find(h=>h.textContent.startsWith("Mezcla"));const c=[...h.nextElementSibling.querySelectorAll(".pc")][3];return getComputedStyle(c).backgroundColor.match(/\\d+/g).map(Number)}')
+    check(g,'color: 7 armonías y 7 pasos de mezcla', 7 in r and r.count(7)>=2, r)
+    check(g,'color: azul con amarillo da verde (mezcla de pigmento)', mix[1]>mix[0]+20 and mix[1]>mix[2]+10, mix)
+    ev('()=>{[...document.querySelectorAll("#panel button")].find(b=>b.textContent.includes("Cambiar")).click()}'); S.wait(80)
+    c=ev('()=>[__trazo.App.color,__trazo.App.color2]'); check(g,'color: el botón de cambio intercambia los dos colores', c[0][0]>0.9 and c[1][2]>0.7, c)
+    ev('()=>__trazo.UI.closePanel()')
+    # capas: bloqueo, recorte, máscara
+    ev('()=>{T.P().setActive(1);__trazo.UI.openPanel("layers")}'); S.wait(200)
+    ev('()=>document.querySelector("#llock").click()'); ev('()=>document.querySelector("#lclip").click()'); S.wait(150)
+    r=ev('()=>({lock:T.P().layers[1].lock,clip:T.P().layers[1].clip,opts:document.querySelectorAll("#lblend option").length})')
+    check(g,'capas: casillas de bloquear transparencia y recortar', r['lock'] and r['clip'] and r['opts']==14, r)
+    ev('()=>{[...document.querySelectorAll("#panel button")].find(b=>b.textContent==="Añadir máscara").click()}'); S.wait(200)
+    r=ev('()=>({mask:!!T.P().layers[1].maskL,edit:T.P().maskEdit,btn:[...document.querySelectorAll("#panel .lprops button")].map(b=>b.textContent)})')
+    check(g,'capas: «Añadir máscara» y sus cuatro acciones', r['mask'] and r['edit'] and len(r['btn'])==4, r)
+    ov=ev(OVER); check(g,'capas: panel con máscara sin desbordes', ov==[], ov)
+    if tag=='horizontal': S.pg.screenshot(path=OUT+'p_layers_mask.png')
+    ev('()=>{[...document.querySelectorAll("#panel button")].find(b=>b.textContent==="Quitar máscara").click()}'); S.wait(150); check(g,'capas: «Quitar máscara»', ev('()=>!T.P().layers[1].maskL'))
+    ev('()=>__trazo.UI.closePanel()')
+    # lápiz: el panel se queda abierto al dibujar y mide en vivo
+    ev('()=>{T.P().setActive(0);__trazo.UI.openPanel("pen")}'); S.wait(150)
+    ev('()=>{T.brush("lapiz-hb","#222222");__trazo.UI.openPanel("pen");}'); S.wait(100)
+    ev('()=>{const pts=[];for(let i=0;i<50;i++)pts.push([200+i*4,500,0.45]);T.dstroke(pts)}'); S.wait(900)
+    r=ev('()=>({open:__trazo.UI.panelName,rows:[...document.querySelectorAll("#panel .meter output")].map(o=>o.textContent)})')
+    check(g,'lápiz: el panel sigue abierto mientras se dibuja', r['open']=='pen', r)
+    check(g,'lápiz: muestra las muestras por segundo medidas', len(r['rows'])==7 and 'por segundo' in r['rows'][2], r['rows'])
+    ev('()=>{const i=document.querySelector("#panel input[type=range]");i.value=0.9;i.dispatchEvent(new Event("input"))}')
+    check(g,'lápiz: el deslizador de sensibilidad cambia la curva y se guarda', abs(ev('()=>__trazo.App.set.pGamma')-0.47)<0.02 and '"pGamma":0.4' in ev('()=>localStorage.getItem("trazo.set")'), ev('()=>__trazo.App.set.pGamma'))
+    ev('()=>{[...document.querySelectorAll("#panel button")].find(b=>b.textContent.startsWith("Restablecer")).click()}'); check(g,'lápiz: «Restablecer» vuelve a los valores de fábrica', ev('()=>__trazo.App.set.pGamma')==0.7)
+    ev('()=>__trazo.UI.closePanel()')
+    # simetría desde el panel
+    ev('()=>__trazo.UI.openPanel("guides")'); S.wait(100); ev('()=>{[...document.querySelectorAll("#panel .seg button")].find(b=>b.textContent==="Radial").click()}'); S.wait(100)
+    check(g,'simetría: elegir «Radial» la activa y muestra los sectores', ev('()=>T.P().sym&&T.P().sym.mode')=='r' and ev('()=>[...document.querySelectorAll("#panel label")].some(l=>l.textContent.startsWith("Sectores"))'))
+    ev('()=>{[...document.querySelectorAll("#panel .seg button")].find(b=>b.textContent==="No").click();__trazo.UI.closePanel()}'); check(g,'simetría: «No» la apaga', ev('()=>T.P().sym')==None)
+    # modo zurdo, botones grandes, ocultar interfaz
+    side0=ev('()=>document.querySelector("#side").getBoundingClientRect().left')
+    ev('()=>{__trazo.UI.openPanel("menu");document.querySelector("#t-lefty").click();}'); S.wait(150)
+    r=ev('()=>({side:document.querySelector("#side").getBoundingClientRect().left,panel:document.querySelector("#panel").getBoundingClientRect().left,w:innerWidth})'); ov=ev(OVER)
+    check(g,'modo zurdo: deslizadores a la derecha y paneles a la izquierda', r['side']>r['w']*0.8 and r['panel']<r['w']*0.2 and ov==[], [r,ov])
+    if tag=='horizontal': S.pg.screenshot(path=OUT+'p_lefty.png')
+    ev('()=>document.querySelector("#t-lefty").click()'); ev('()=>document.querySelector("#t-big").click()'); S.wait(150)
+    r=ev('()=>document.querySelector("#tb-paint").getBoundingClientRect().height'); ov=ev(OVER); tw=ev('()=>{const t=document.querySelector("#top");return [t.scrollWidth,t.clientWidth]}')
+    check(g,'botones grandes: la barra crece y todo sigue cabiendo', r>=55 and ov==[], [r,ov,tw])
+    if tag=='horizontal': S.pg.screenshot(path=OUT+'p_big.png')
+    ev('()=>document.querySelector("#t-big").click()'); ev('()=>__trazo.UI.closePanel()')
+    ev('()=>__trazo.UI.toggleChrome(true)'); S.wait(80); r=ev('()=>[getComputedStyle(document.querySelector("#top")).display,getComputedStyle(document.querySelector("#side")).display,!document.querySelector("#showui").hidden]')
+    check(g,'ocultar interfaz: solo queda el lienzo y el botón para volver', r==['none','none',True], r)
+    ev('()=>document.querySelector("#showui").click()'); S.wait(60); check(g,'«Mostrar herramientas» devuelve la interfaz', ev('()=>getComputedStyle(document.querySelector("#top")).display')!='none')
+    ev('()=>{[21,22,23,24].forEach((id,i)=>T.touch("pointerdown",id,400+i*60,500));[21,22,23,24].forEach((id,i)=>T.touch("pointerup",id,400+i*60,500));}'); S.wait(80)
+    check(g,'toque con cuatro dedos oculta la interfaz', ev('()=>document.querySelector("#app").classList.contains("nochrome")')); ev('()=>__trazo.UI.toggleChrome(false)')
+    # barra superior completa
+    r=ev('()=>{const t=document.querySelector("#top");const b=[...t.querySelectorAll(".tb")];const last=b[b.length-1].getBoundingClientRect();return {n:b.length,fit:t.scrollWidth<=t.clientWidth+1,last:last.right<=innerWidth+1}}')
+    check(g,'barra superior: 13 botones a la vista sin desplazar', r['n']==13 and r['fit'] and r['last'], r)
+    ev('()=>{T.clear();T.resetOv();__trazo.fitView();}')
+    check(g,'sin errores de WebGL ni de JavaScript en la interfaz', ev('()=>T.gl()')==0 and not S.errs(), S.errs())
+if __name__=='__main__':
+    S=Sess()
+    try: run(S)
+    finally:
+        print(S.errs()); S.close()
+    S=Sess(w=820,h=1180,dpr=2)
+    try: run(S,'vertical, pantalla Retina')
+    finally:
+        print(S.errs()); S.close()
+    report(OUT+'r_ui.txt')

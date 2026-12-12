@@ -3,7 +3,7 @@
 const BR_DEF = {
   eng: 'buf', size: 20, op: 1, flow: 1, hard: .8, tip: 0, sp: .1, sizeP: .5, flowP: .3, pg: 1,
   grain: 0, grainP: .6, gk: 0, ginv: 0, round: 1, ang: 0, follow: 0, az: 0, angJ: 0, scat: 0, cnt: 1, sizeJ: 0, flowJ: 0,
-  hueJ: 0, satJ: 0, valJ: 0, smooth: .35, tiltS: 0, tiltF: 0, tiltR: 0, blend: 'over', pig: 0,
+  hueJ: 0, satJ: 0, valJ: 0, smooth: .15, tiltS: 0, tiltF: 0, tiltR: 0, taz: 0, rope: 0, drip: 0, duo: 0, lock: 0, blend: 'over', pig: 0,
   load: .6, loadVar: .5, pick: .2, imp: 0, thick: .5, dep: 0,
   edge: 1, gran: .5, bloom: .5, diff: 0
 };
@@ -14,17 +14,17 @@ const BRUSH_CATS = [['lap', 'Lápices'], ['car', 'Carbón y pastel'], ['tin', 'T
 const CAT_PV = { lap: '#2f2d2b', car: '#2a2726', tin: '#17171c', ole: '#1d4e9e', acr: '#c23b2c', acu: '#2566ad', aer: '#7a3f9d', tex: '#3a6a38', mez: '#000000', bor: '#000000' };
 
 const BRUSHES = (() => {
-  const LAP = { tip: 20, hard: .6, sp: .07, sizeP: .25, flowP: .75, flow: .55, grain: .85, grainP: .8, tiltS: 2.2, tiltF: .6, smooth: .2, size: 6, angJ: 1 };
-  const CAR = { tip: 5, sp: .08, sizeP: .2, flowP: .7, flow: .5, grain: .95, grainP: .85, angJ: 1, tiltS: 1.5, size: 28, smooth: .2 };
-  const TIN = { tip: 0, hard: .92, sp: .04, sizeP: .85, flowP: 0, flow: 1, blend: 'max', smooth: .5, size: 8 };
-  const OLE = { eng: 'wet', tip: 1, sp: .045, sizeP: .25, flowP: .4, flow: .75, load: .6, loadVar: .6, pick: .25, imp: .6, thick: .6, follow: 1, size: 44, smooth: .3, grain: .25, grainP: .5 };
-  const ACR = { eng: 'wet', tip: 1, sp: .045, sizeP: .25, flowP: .3, flow: .8, load: .9, loadVar: .4, pick: .08, imp: .3, thick: .4, follow: 1, size: 36, smooth: .3, grain: .2, grainP: .5 };
-  const GOU = { eng: 'buf', tip: 0, hard: .7, sp: .05, sizeP: .5, flowP: .2, flow: .85, pig: 1, size: 30, smooth: .35 };
-  const ACU = { eng: 'wc', tip: 10, sp: .08, sizeP: .5, flowP: .3, flow: .25, op: .6, edge: 1, gran: .6, bloom: .6, diff: 8, pig: 1, size: 60, angJ: 1, smooth: .4 };
-  const AER = { tip: 0, hard: 0, sp: .06, sizeP: .1, flowP: .9, flow: .08, size: 120, smooth: .3 };
-  const TEX = { tip: 7, sp: .5, sizeP: .3, flowP: .3, flow: .7, angJ: 1, size: 80, smooth: .3 };
-  const MEZ = { eng: 'wet', tip: 0, hard: .3, sp: .05, sizeP: .2, flowP: .5, flow: .7, load: 0, loadVar: 0, pick: .3, imp: .3, thick: 0, size: 50, smooth: .3 };
-  const BOR = { eng: 'erase', tip: 0, hard: .9, sp: .05, sizeP: .3, flowP: .2, flow: 1, size: 30, smooth: .3 };
+  const LAP = { tip: 20, hard: .6, sp: .07, sizeP: .25, flowP: .75, flow: .55, grain: .85, grainP: .8, tiltS: 2.2, tiltF: .6, taz: 1, smooth: .08, size: 6, angJ: 1 };
+  const CAR = { tip: 5, sp: .08, sizeP: .2, flowP: .7, flow: .5, grain: .95, grainP: .85, angJ: 1, tiltS: 1.5, taz: 1, size: 28, smooth: .1 };
+  const TIN = { tip: 0, hard: .92, sp: .04, sizeP: .85, flowP: 0, flow: 1, blend: 'max', smooth: .2, size: 8 };
+  const OLE = { eng: 'wet', tip: 1, sp: .045, sizeP: .25, flowP: .4, flow: .75, load: .6, loadVar: .6, pick: .25, imp: .6, thick: .6, follow: 1, size: 44, smooth: .15, grain: .25, grainP: .5 };
+  const ACR = { eng: 'wet', tip: 1, sp: .045, sizeP: .25, flowP: .3, flow: .8, load: .9, loadVar: .4, pick: .08, imp: .3, thick: .4, follow: 1, size: 36, smooth: .15, grain: .2, grainP: .5 };
+  const GOU = { eng: 'buf', tip: 0, hard: .7, sp: .05, sizeP: .5, flowP: .2, flow: .85, pig: 1, size: 30, smooth: .15 };
+  const ACU = { eng: 'wc', tip: 10, sp: .08, sizeP: .5, flowP: .3, flow: .25, op: .6, edge: 1, gran: .6, bloom: .6, diff: 8, pig: 1, size: 60, angJ: 1, smooth: .2 };
+  const AER = { tip: 0, hard: 0, sp: .06, sizeP: .1, flowP: .9, flow: .08, size: 120, smooth: .15 };
+  const TEX = { tip: 7, sp: .5, sizeP: .3, flowP: .3, flow: .7, angJ: 1, size: 80, smooth: .15 };
+  const MEZ = { eng: 'wet', tip: 0, hard: .3, sp: .05, sizeP: .2, flowP: .5, flow: .7, load: 0, loadVar: 0, pick: .3, imp: .3, thick: 0, size: 50, smooth: .15 };
+  const BOR = { eng: 'erase', tip: 0, hard: .9, sp: .05, sizeP: .3, flowP: .2, flow: 1, size: 30, smooth: .1 };
   const L = [
     // --- Lápices (14)
     ['Lápiz 2H', 'lap', LAP, { size: 4, flow: .32, grain: .9 }],
@@ -61,16 +61,16 @@ const BRUSHES = (() => {
     // --- Tintas (18)
     ['Plumilla fina', 'tin', TIN, { size: 4, sizeP: .9, hard: .95 }],
     ['Plumilla flexible', 'tin', TIN, { size: 12, sizeP: 1, pg: 1.6 }],
-    ['Estilógrafo 0.1', 'tin', TIN, { size: 1.6, sizeP: 0, hard: .9, smooth: .3 }],
-    ['Estilógrafo 0.5', 'tin', TIN, { size: 4, sizeP: 0, smooth: .3 }],
-    ['Estilógrafo 0.8', 'tin', TIN, { size: 7, sizeP: 0, smooth: .3 }],
+    ['Estilógrafo 0.1', 'tin', TIN, { size: 1.6, sizeP: 0, hard: .9, smooth: .12 }],
+    ['Estilógrafo 0.5', 'tin', TIN, { size: 4, sizeP: 0, smooth: .12 }],
+    ['Estilógrafo 0.8', 'tin', TIN, { size: 7, sizeP: 0, smooth: .12 }],
     ['Bolígrafo', 'tin', TIN, { size: 2.6, sizeP: .2, flow: .7, flowP: .6, blend: 'over', grain: .25, pv: '#1f3a8a' }],
     ['Pluma fuente', 'tin', TIN, { size: 7, sizeP: .6, round: .55, ang: 35, pv: '#1b2a57' }],
     ['Caligrafía plana', 'tin', TIN, { round: .18, ang: 40, size: 26, sizeP: .15 }],
     ['Caligrafía itálica', 'tin', TIN, { round: .3, ang: 25, size: 14, sizeP: .25 }],
     ['Pincel sumi', 'tin', TIN, { hard: .7, size: 40, sizeP: 1, pg: 1.4, flowP: .3, blend: 'over', flow: .9 }],
     ['Sumi seco', 'tin', TIN, { tip: 4, size: 46, sizeP: .7, flow: .8, grain: .6, follow: 1, blend: 'over', sp: .05 }],
-    ['Tinta china a pincel', 'tin', TIN, { size: 20, sizeP: 1, hard: .85 }],
+    ['Tinta china a pincel', 'tin', TIN, { size: 20, sizeP: 1, hard: .85, drip: .15 }],
     ['Aguada de tinta', 'tin', ACU, { size: 70, flow: .2, op: .55, edge: .8, gran: .3, diff: 6, pv: '#17171c' }],
     ['Rotulador punta fina', 'tin', TIN, { size: 5, sizeP: .3, hard: .85, op: .9, pv: '#b3372e' }],
     ['Rotulador pincel', 'tin', TIN, { size: 22, sizeP: .95, hard: .85, op: .92, pv: '#2a6f4e' }],
@@ -142,7 +142,7 @@ const BRUSHES = (() => {
     ['Aerógrafo duro', 'aer', AER, { hard: .75, flow: .3, size: 40 }],
     ['Aerógrafo fino', 'aer', AER, { hard: .2, size: 16, flow: .2, sizeP: .4 }],
     ['Aerógrafo granulado', 'aer', AER, { tip: 9, angJ: 1, size: 110, flow: .25, sp: .12, scat: .2 }],
-    ['Spray de grafiti', 'aer', AER, { tip: 9, size: 90, flow: .5, sp: .08, angJ: 1 }],
+    ['Spray de grafiti', 'aer', AER, { tip: 9, size: 90, flow: .5, sp: .08, angJ: 1, drip: .5 }],
     ['Spray de gota gruesa', 'aer', AER, { tip: 8, size: 120, flow: .6, sp: .3, angJ: 1, scat: .4, sizeJ: .4 }],
     ['Niebla', 'aer', AER, { tip: 17, size: 260, flow: .09, angJ: 1, sp: .2 }],
     ['Salpicado con cepillo', 'aer', AER, { tip: 9, size: 160, sp: .5, scat: 1.2, angJ: 1, flow: .8, sizeJ: .5, flowP: .2 }],

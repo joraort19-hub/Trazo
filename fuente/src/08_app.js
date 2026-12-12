@@ -3,30 +3,38 @@ try { window.__inFrame = window.self !== window.top; } catch (_) { window.__inFr
 
 const App = {
   G: null, painter: null, pp: null, cv: null, raf: 0, dpr: 1,
-  view: { tx: 0, ty: 0, s: 1, r: 0 },
+  view: { tx: 0, ty: 0, s: 1, r: 0, flipX: false },
   color: LS.get('color', [0.114, 0.306, 0.62]),
+  color2: LS.get('color2', [0.91, 0.76, 0.1]),
   recents: LS.get('recents', []),
   tool: 'paint', prevTool: 'paint',
   toolBrush: Object.assign({ paint: 'oleo-redondo', smudge: 'dedo', erase: 'goma-dura' }, LS.get('toolBrush', {})),
   ov: LS.get('ov', {}),
-  set: Object.assign({ finger: true, relief: true }, LS.get('set', {})),
+  set: Object.assign({ finger: true, relief: true, pGamma: 0.7, pFloor: 0.03, predict: true, quick: true, lefty: false, big: false, dry: false, holdPick: true, palm: true }, LS.get('set', {})),
+  sym: { mode: '', n: 6 },
+  fav: LS.get('fav', []), recentB: LS.get('recentB', []),
+  diag: { ev: 0, n: 0, fn: 0, p: 0, tilt: 0, native: false, coal: false, hz: 0, fps: 0, per: 0, tw: 0 },
   doc: null, penPressure: false, penSeen: false, saveT: 0, saving: false, pv: {}, pvQ: [], brushCat: null
 };
+App.saveSet = () => LS.set('set', App.set);
 
 App.brushId = () => {
-  const id = App.toolBrush[App.tool === 'pick' ? App.prevTool : App.tool];
+  const id = App.toolBrush[App.tool === 'paint' || App.tool === 'smudge' || App.tool === 'erase' ? App.tool : App.prevTool];
   return BRUSH_BY_ID[id] ? id : BRUSHES[0].id;
 };
 App.curBrush = () => { const id = App.brushId(); return Object.assign({}, BRUSH_BY_ID[id], App.ov[id]); };
 App.setOv = (k, v) => { const id = App.brushId(); (App.ov[id] = App.ov[id] || {})[k] = v; LS.set('ov', App.ov); };
 App.setTool = t => {
-  if (t !== 'pick') App.prevTool = t; else if (App.tool !== 'pick') App.prevTool = App.tool;
-  App.tool = t; UI.syncTools();
+  const P = App.painter;
+  if (P && P.xf && t !== 'move' && t !== 'filter') P.cancelXf();
+  if (t === 'paint' || t === 'smudge' || t === 'erase') App.prevTool = t;
+  App.tool = t; UI.syncTools(); requestFrame();
 };
 App.setBrush = id => {
   const b = BRUSH_BY_ID[id]; if (!b) return;
   const slot = b.cat === 'mez' ? 'smudge' : b.cat === 'bor' ? 'erase' : 'paint';
   App.toolBrush[slot] = id; LS.set('toolBrush', App.toolBrush);
+  App.recentB = [id].concat(App.recentB.filter(x => x !== id)).slice(0, 12); LS.set('recentB', App.recentB);
   App.setTool(slot);
 };
 App.setColor = (c, remember) => {
@@ -38,22 +46,34 @@ App.remember = () => {
   const hx = rgb2hex(App.color);
   App.recents = [hx].concat(App.recents.filter(x => x !== hx)).slice(0, 14); LS.set('recents', App.recents);
 };
+App.applySym = () => {
+  const P = App.painter; if (!P) return;
+  P.sym = App.sym.mode ? { mode: App.sym.mode, n: App.sym.n, cx: P.w / 2, cy: P.h / 2 } : null;
+  P.dry = !!App.set.dry; requestFrame();
+};
 
 // ----- vista -----
 function fitView() {
   const P = App.painter, cv = App.cv; if (!P) return;
-  const vw = cv.clientWidth, vh = cv.clientHeight, top = 64, left = 64, m = 18;
-  const s = Math.max(0.02, Math.min((vw - left - 2 * m) / P.w, (vh - top - 2 * m) / P.h));
-  App.view = { s, r: 0, tx: left + (vw - left - P.w * s) / 2, ty: top + (vh - top - P.h * s) / 2 };
+  const vw = cv.clientWidth, vh = cv.clientHeight, top = 64, side = 64, m = 18;
+  const s = Math.max(0.02, Math.min((vw - side - 2 * m) / P.w, (vh - top - 2 * m) / P.h));
+  const left = App.set.lefty ? 0 : side;
+  Object.assign(App.view, { s, r: 0, tx: left + (vw - side - P.w * s) / 2, ty: top + (vh - top - P.h * s) / 2 });
   requestFrame();
 }
-function s2d(cx, cy) {
+function s2dRaw(cx, cy) {
   const v = App.view, rc = App.cv.getBoundingClientRect();
   const dx = cx - rc.left - v.tx, dy = cy - rc.top - v.ty, c = Math.cos(v.r), s = Math.sin(v.r);
   return { x: (c * dx + s * dy) / v.s, y: (-s * dx + c * dy) / v.s };
 }
+function s2d(cx, cy) { const p = s2dRaw(cx, cy); if (App.view.flipX && App.painter) p.x = App.painter.w - p.x; return p; }
+function d2s(x, y) {
+  const v = App.view, rc = App.cv.getBoundingClientRect(), c = Math.cos(v.r), s = Math.sin(v.r);
+  if (v.flipX && App.painter) x = App.painter.w - x;
+  return { x: rc.left + v.tx + v.s * (c * x - s * y), y: rc.top + v.ty + v.s * (s * x + c * y) };
+}
 function zoomAt(cx, cy, k) {
-  const v = App.view, p = s2d(cx, cy), s = clamp(v.s * k, 0.03, 40), rc = App.cv.getBoundingClientRect();
+  const v = App.view, p = s2dRaw(cx, cy), s = clamp(v.s * k, 0.03, 40), rc = App.cv.getBoundingClientRect();
   const c = Math.cos(v.r), sn = Math.sin(v.r);
   v.s = s; v.tx = cx - rc.left - s * (c * p.x - sn * p.y); v.ty = cy - rc.top - s * (sn * p.x + c * p.y);
   requestFrame(); UI.syncCursor();
@@ -72,35 +92,45 @@ function frame() {
   let more = false;
   if (P.settle) { P.settleStep(2); more = !!P.settle; }
   const v = App.view, d = App.dpr;
-  P.present({ tx: v.tx * d, ty: v.ty * d, s: v.s * d, r: v.r });
+  P.present({ tx: v.tx * d, ty: v.ty * d, s: v.s * d, r: v.r, flipX: v.flipX });
+  App.diag.fn++;
+  drawPred();
   if (more) requestFrame();
 }
 
 // ----- documentos -----
-function scheduleSave(ms) { clearTimeout(App.saveT); App.saveT = setTimeout(saveNow, ms || 2500); }
+function scheduleSave(ms) { clearTimeout(App.saveT); App.saveT = setTimeout(saveNow, ms || 4000); }
 async function saveNow() {
   const P = App.painter; if (!P || !App.doc || !App.doc.touched) return;
-  if (App.saving || P.st) { scheduleSave(1500); return; }
+  if (App.saving || P.st || P.xf || In.draw) { scheduleSave(1500); return; }
   App.saving = true;
   try { await saveDocument(App); } finally { App.saving = false; }
 }
 function attachPainter(P, doc) {
   if (App.painter && App.painter !== P) App.painter.destroy();
   App.painter = P; App.doc = doc; P.showRelief = App.set.relief;
-  P.onChange = () => { App.doc.touched = true; scheduleSave(); UI.onChange(); };
-  fitView(); UI.onChange(); UI.refreshPanel();
+  P.onChange = () => { App.doc.touched = true; scheduleSave(); UI.onChange(); if (window.Lapse) Lapse.onStroke(); };
+  App.applySym();
+  if (App.tool !== 'paint' && App.tool !== 'smudge' && App.tool !== 'erase') App.setTool(App.prevTool);
+  fitView(); UI.onChange(); UI.refreshPanel(); UI.syncCtx();
 }
+function newId() { return 'd' + Date.now().toString(36) + Math.floor(Math.random() * 1e4).toString(36); }
 async function newDoc(o) {
   await flushSave();
   const P = new Painter(App.G, o.w, o.h);
   P.setSurface(SURFACE_BY_ID[o.surface] || SURFACES[1]); P.initLayers(1);
-  attachPainter(P, { id: 'd' + Date.now().toString(36) + Math.floor(Math.random() * 1e4).toString(36), name: o.name || 'Sin título', created: Date.now(), touched: false });
+  attachPainter(P, { id: newId(), name: o.name || 'Sin título', created: Date.now(), touched: false });
 }
 async function openDoc(id) {
   await flushSave();
   const { P, meta } = await loadDocument(App, id);
   attachPainter(P, { id: meta.id, name: meta.name, created: meta.created, touched: false });
   LS.set('lastDoc', id);
+}
+// sustituye el documento por una versión transformada (girar, voltear, cambiar tamaño)
+function replacePainter(Q) {
+  const d = App.doc; Q.layers.forEach(L => { L.dirty = true; L.saved = false; });
+  attachPainter(Q, d); d.touched = true; scheduleSave(800);
 }
 async function flushSave() { clearTimeout(App.saveT); if (App.painter && App.doc && App.doc.touched && !App.saving) { App.saving = true; try { await saveDocument(App); } finally { App.saving = false; } } }
 
@@ -112,13 +142,13 @@ function brushPreview(b) {
   pp.resetAll();
   pp.paper.color = b.pd ? [.16, .155, .15] : [.925, .905, .86];
   const band = Object.assign({}, BR_DEF, { tip: 0, hard: .75, size: 38, sizeP: 0, flowP: 0, flow: 1, sp: .08 });
-  const bb = Object.assign({}, b, { size: Math.min(b.size, 36) });
+  const bb = Object.assign({}, b, { size: Math.min(b.size, 36), drip: 0 });
   if (b.eng === 'erase') sampleStroke(pp, band, [.2, .19, .2], 16, PV_H / 2, PV_W - 16, PV_H / 2, 0, 10);
   if (b.eng === 'wet' && b.load < 0.1) {
     sampleStroke(pp, band, hex2rgb('#1d4e9e'), 16, PV_H / 2, 150, PV_H / 2, 0, 8);
     sampleStroke(pp, band, hex2rgb('#e8c21a'), 150, PV_H / 2, PV_W - 16, PV_H / 2, 0, 8);
   }
-  sampleStroke(pp, bb, hex2rgb(b.pv), 24, PV_H / 2, PV_W - 24, PV_H / 2, PV_H * 0.15, 40);
+  sampleStroke(pp, bb, hex2rgb(b.pv || '#2f2d2b'), 24, PV_H / 2, PV_W - 24, PV_H / 2, PV_H * 0.15, 40);
   const e = pp.exportPixels(1, true);
   return pxToCanvas(e.px, PV_W, PV_H).toDataURL('image/png');
 }
@@ -129,9 +159,9 @@ function queuePreview(img, b) {
 }
 function pumpPreviews() {
   const P = App.painter;
-  if (P && (P.st || P.settle)) { setTimeout(pumpPreviews, 200); return; }
+  if (In.draw || (P && (P.st || P.settle))) { setTimeout(pumpPreviews, 250); return; }
   const t0 = performance.now();
-  while (App.pvQ.length && performance.now() - t0 < 14) {
+  while (App.pvQ.length && performance.now() - t0 < 12) {
     const [img, b] = App.pvQ.shift();
     if (!App.pv[b.id]) { try { App.pv[b.id] = brushPreview(b); } catch (e) { console.warn(e); App.pv[b.id] = ''; } }
     if (App.pv[b.id]) img.src = App.pv[b.id];
@@ -141,38 +171,67 @@ function pumpPreviews() {
 }
 
 // ----- entrada -----
-const In = { touches: new Map(), ignored: new Set(), penT: -1e9, draw: null, gest: null, tap: null, pan: null, space: false, lp: 0 };
+const In = { touches: new Map(), ignored: new Set(), penT: -1e9, draw: null, gest: null, tap: null, pan: null, space: false, lp: 0, hold: 0, t0: null };
+// una palma apoyada es un contacto mucho más ancho que la yema de un dedo
+// (solo cuenta si el lápiz se usó en los últimos 10 s, para no estorbar a quien dibuja con los dedos)
+function isPalm(e) { const w = Math.max(e.width || 0, e.height || 0); App.diag.tw = w; return App.set.palm && App.penSeen && e.timeStamp - In.penT < 10000 && w >= 100; }
+const Tools = {};       // herramientas que no son pincel: { down(d,e), move(d,e), up(d,e), cancel() }
 
-function mkPoint(e, D) {
-  const d = s2d(e.clientX, e.clientY);
-  let p = e.pressure, tilt = 0;
+function pressureMap(p) { return Math.max(App.set.pFloor, Math.pow(clamp(p, 0, 1), App.set.pGamma)); }
+function mkPoint(e, D, tOv) {
+  const d = s2d(e.clientX, e.clientY), v = App.view;
+  let p = e.pressure, tilt = 0, az = 0;
   if (e.pointerType === 'pen') {
     if (p > 0 && p !== 0.5 && p !== 1) App.penPressure = true;
-    let alt = e.altitudeAngle;
+    let alt = e.altitudeAngle; az = e.azimuthAngle;
     if (alt == null && (e.tiltX || e.tiltY)) {
       const tx = Math.tan((e.tiltX || 0) * Math.PI / 180), ty = Math.tan((e.tiltY || 0) * Math.PI / 180);
-      alt = Math.atan(1 / Math.sqrt(tx * tx + ty * ty + 1e-9));
+      alt = Math.atan(1 / Math.sqrt(tx * tx + ty * ty + 1e-9)); az = Math.atan2(ty, tx);
     }
     if (alt != null) tilt = clamp(1 - alt / (Math.PI / 2), 0, 1);
+    App.diag.tilt = tilt;
     tilt = clamp((tilt - 0.45) / 0.4, 0, 1);   // solo cuenta al tumbar el lápiz para sombrear
+    az = (az || 0) - v.r; if (v.flipX) az = Math.PI - az;
   }
   const real = e.pointerType === 'pen' && App.penPressure;
-  const dt = Math.max(1, e.timeStamp - D.lt), v = Math.hypot(e.clientX - D.lx, e.clientY - D.ly) / dt;
-  D.vp += (clamp(1.08 - v * 0.9, 0.3, 1) - D.vp) * 0.3;
-  D.lx = e.clientX; D.ly = e.clientY; D.lt = e.timeStamp;
-  if (!real) p = D.vp; else p = clamp(p, 0.02, 1);
-  return { x: d.x, y: d.y, p, tilt };
+  const ts = tOv != null ? tOv : e.timeStamp;
+  const dt = Math.max(1, ts - D.lt), dx = e.clientX - D.lx, dy = e.clientY - D.ly, sp = Math.hypot(dx, dy) / dt;
+  D.vp += (clamp(1.08 - sp * 0.9, 0.3, 1) - D.vp) * 0.3;
+  if (dt < 80) { D.vx += (dx / dt - D.vx) * 0.5; D.vy += (dy / dt - D.vy) * 0.5; } else { D.vx = D.vy = 0; }
+  D.lx = e.clientX; D.ly = e.clientY; D.lt = ts;
+  App.diag.p = real ? p : 0;
+  p = real ? pressureMap(p) : D.vp;
+  return { x: d.x, y: d.y, p, tilt, az, t: ts };
 }
+function strokeOpt() { return { scr: 1 / App.view.s, color2: App.color2 }; }
 function startStroke(e) {
   const P = App.painter; if (!P) return;
+  const T = Tools[App.tool];
+  if (T) { In.draw = { id: e.pointerId, type: e.pointerType, tool: T, lx: e.clientX, ly: e.clientY }; T.down(s2d(e.clientX, e.clientY), e); requestFrame(); return; }
   if (App.tool === 'pick') { In.draw = { id: e.pointerId, type: e.pointerType, pick: true }; doPick(e); return; }
   const b = App.curBrush(), real = e.pointerType === 'pen' && App.penPressure;
-  const st = new Stroke(P, b, App.color, !real);
-  if (!st.ok) { UI.toast('La capa activa está oculta. Muéstrala para pintar.'); return; }
-  const D = In.draw = { id: e.pointerId, type: e.pointerType, st, lx: e.clientX, ly: e.clientY, lt: e.timeStamp, vp: 0.75, sx: e.clientX, sy: e.clientY };
-  st.sim = !(e.pointerType === 'pen' && e.pressure > 0 && e.pressure !== 0.5 && e.pressure !== 1) && !real;
+  const firstReal = e.pointerType === 'pen' && e.pressure > 0 && e.pressure !== 0.5 && e.pressure !== 1;
+  const st = new Stroke(P, b, App.color, !(real || firstReal), strokeOpt());
+  if (!st.ok) { UI.toast(P.xf ? 'Termina primero la transformación.' : 'La capa activa está oculta. Muéstrala para pintar.'); return; }
+  const D = In.draw = { id: e.pointerId, type: e.pointerType, st, b, lx: e.clientX, ly: e.clientY, lt: e.timeStamp, vp: 0.75, vx: 0, vy: 0, hx: e.clientX, hy: e.clientY, pred: null };
   st.begin(mkPoint(e, D));
+  armHold(D);
   if (b.eng !== 'erase' && !(b.eng === 'wet' && b.load < 0.1)) App.remember();
+}
+// mantener el lápiz quieto al final del trazo lo convierte en recta, círculo o elipse
+function armHold(D) {
+  clearTimeout(In.hold);
+  if (!App.set.quick || D.b.eng === 'wet' && D.b.load < 0.1 || D.b.scat || D.b.sp > 0.5) return;
+  In.hold = setTimeout(() => {
+    if (In.draw !== D || D.shaped) return;
+    const st = D.st, P = App.painter;
+    if (st.len * App.view.s < 36) return;
+    const sh = quickShape(st.rawPts); if (!sh) return;
+    const p = clamp(st.avgP() * 1.1, 0.15, 1);
+    P.cancelStroke();
+    strokePath(P, D.b, App.color, sh.pts, p, strokeOpt());
+    D.shaped = true; clearPred(); UI.toast(sh.name); requestFrame();
+  }, 620);
 }
 function doPick(e) {
   const d = s2d(e.clientX, e.clientY), P = App.painter;
@@ -180,18 +239,54 @@ function doPick(e) {
   App.setColor(P.pickColor(d.x, d.y));
   UI.showLoupe(e.clientX, e.clientY, App.color);
 }
-function endDraw(cancel) {
+function endDraw(cancel, e) {
   const D = In.draw; if (!D) return;
-  In.draw = null; clearTimeout(In.lp);
+  In.draw = null; clearTimeout(In.lp); clearTimeout(In.hold); clearPred();
+  if (D.tool) { if (cancel) { if (D.tool.cancel) D.tool.cancel(); } else D.tool.up(s2d(D.lx, D.ly), e); requestFrame(); return; }
   if (D.pick) { UI.hideLoupe(); App.remember(); if (App.tool === 'pick') App.setTool(App.prevTool); return; }
-  if (cancel) App.painter.cancelStroke(); else D.st.end();
+  if (!D.shaped) {
+    if (cancel) App.painter.cancelStroke();
+    else {
+      if (e && e.clientX != null && Math.hypot(e.clientX - D.lx, e.clientY - D.ly) > 0.05 && Math.hypot(e.clientX - D.lx, e.clientY - D.ly) < 60) {
+        const q = mkPoint(e, D); q.p = D.st.sp * 0.6; D.st.move(q);      // el lápiz se levantó un poco más allá del último punto
+      }
+      D.st.end();
+    }
+  }
   requestFrame();
 }
+
+// adelanta unos milímetros el trazo para que no se quede atrás del lápiz
+function predOk(D) {
+  const b = D.b; if (!App.set.predict || !b || D.shaped) return false;
+  if (b.eng !== 'buf' || (b.tip !== 0 && b.tip !== 20) || (b.cat !== 'tin' && b.cat !== 'lap') || App.painter.sym || b.scat) return false;
+  return b.size * App.view.s <= 28;
+}
+function clearPred() { const c = App.predCv; if (c && c._on) { c.getContext('2d').clearRect(0, 0, c.width, c.height); c._on = false; c.style.display = 'none'; } }
+function drawPred() {
+  const D = In.draw, c = App.predCv;
+  if (!c) return;
+  if (!D || !D.st || !predOk(D)) { clearPred(); return; }
+  const st = D.st, b = D.b, d = App.dpr, S = 240;
+  let px = D.lx, py = D.ly;
+  if (D.pred) { px = D.pred.x; py = D.pred.y; }
+  else { const k = 16, dx = clamp(D.vx * k, -26, 26), dy = clamp(D.vy * k, -26, 26); px += dx; py += dy; }
+  const tip = d2s(st.tipX, st.tipY), ox = D.lx - S / 2, oy = D.ly - S / 2;
+  const g = c.getContext('2d');
+  g.setTransform(d, 0, 0, d, 0, 0); g.clearRect(0, 0, S, S);
+  const w = Math.max(1, st.lastR * 2 * App.view.s), col = App.color;
+  const al = b.blend === 'max' ? b.op : clamp(b.flow * 1.2, 0.2, 0.8) * b.op;
+  g.lineCap = 'round'; g.lineJoin = 'round'; g.lineWidth = w;
+  g.strokeStyle = 'rgba(' + Math.round(col[0] * 255) + ',' + Math.round(col[1] * 255) + ',' + Math.round(col[2] * 255) + ',' + al.toFixed(3) + ')';
+  g.beginPath(); g.moveTo(tip.x - ox, tip.y - oy); g.lineTo(D.lx - ox, D.ly - oy); g.lineTo(px - ox, py - oy); g.stroke();
+  c.style.transform = 'translate(' + ox + 'px,' + oy + 'px)'; c.style.display = 'block'; c._on = true;
+}
+
 function startGesture() {
   const t = Array.from(In.touches.values());
   if (t.length < 2) { In.gest = null; return; }
   const a = t[0], b = t[1], cx = (a.x + b.x) / 2, cy = (a.y + b.y) / 2;
-  In.gest = { cx, cy, d: Math.hypot(b.x - a.x, b.y - a.y) || 1, ang: Math.atan2(b.y - a.y, b.x - a.x), v0: Object.assign({}, App.view), p0: s2d(cx, cy), rot: false, off: 0 };
+  In.gest = { cx, cy, d: Math.hypot(b.x - a.x, b.y - a.y) || 1, ang: Math.atan2(b.y - a.y, b.x - a.x), v0: Object.assign({}, App.view), p0: s2dRaw(cx, cy), rot: false, off: 0 };
 }
 function moveGesture() {
   const g = In.gest, t = Array.from(In.touches.values());
@@ -215,23 +310,25 @@ function moveGesture() {
 function bindInput() {
   const cv = App.cv;
   cv.addEventListener('pointerdown', e => {
-    e.preventDefault(); UI.closePanel();
+    e.preventDefault(); UI.closePanel(true);
     const now = e.timeStamp;
     if (e.pointerType === 'touch') {
       // la palma apoyada mientras se usa el lápiz no cuenta como dedo
-      if ((In.draw && In.draw.type === 'pen') || now - In.penT < 350) { In.ignored.add(e.pointerId); return; }
+      if ((In.draw && In.draw.type === 'pen') || now - In.penT < 350 || isPalm(e)) { In.ignored.add(e.pointerId); return; }
+      if (In.touches.size === 0) In.t0 = { t: now, view: Object.assign({}, App.view), color: App.color.slice(), undo: App.painter ? App.painter.undo.length : 0 };
       In.touches.set(e.pointerId, { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY });
       try { cv.setPointerCapture(e.pointerId); } catch (_) { }
       const n = In.touches.size;
       if (n === 1) {
         In.tap = { n: 1, t: now, moved: false };
-        const fingerDraws = App.set.finger;
+        const fingerDraws = App.set.finger || !!Tools[App.tool];
         if ((fingerDraws || App.tool === 'pick') && !In.draw) startStroke(e);
-        if (!In.draw || !In.draw.pick) {
+        if (!In.draw || (!In.draw.pick && !In.draw.tool)) {
           clearTimeout(In.lp);
           In.lp = setTimeout(() => {           // mantener pulsado: cuentagotas
             if (In.touches.size !== 1 || (In.tap && In.tap.moved)) return;
-            if (In.draw && In.draw.type === 'touch' && !In.draw.pick) { App.painter.cancelStroke(); requestFrame(); }
+            if (!App.set.holdPick || performance.now() - In.penT < 3000) return;   // con el lápiz en uso, una mano apoyada no toma color
+            if (In.draw && In.draw.type === 'touch' && !In.draw.pick) { if (In.draw.shaped) return; clearTimeout(In.hold); App.painter.cancelStroke(); requestFrame(); }
             if (In.draw && In.draw.type !== 'touch') return;
             const t = In.touches.values().next().value;
             In.draw = { id: e.pointerId, type: 'touch', pick: true };
@@ -252,18 +349,23 @@ function bindInput() {
     if (e.button !== 0) return;
     if (e.pointerType === 'pen') {
       In.penT = now;
+      if (In.touches.size && In.t0 && now - In.t0.t < 600) {       // la mano se apoyó justo antes del lápiz: se deshace lo que movió
+        const v0 = In.t0.view; App.view.tx = v0.tx; App.view.ty = v0.ty; App.view.s = v0.s; App.view.r = v0.r;
+        if (In.draw && In.draw.type === 'touch' && In.draw.pick) { UI.hideLoupe(); In.draw = null; App.setColor(In.t0.color); }
+        requestFrame();
+      }
       for (const id of In.touches.keys()) In.ignored.add(id);
       In.touches.clear(); In.gest = null; In.tap = null; clearTimeout(In.lp);
       if (!App.penSeen) {
         App.penSeen = true;
         if (App.set.finger && !LS.get('penNoted', false)) {
-          App.set.finger = false; LS.set('set', App.set); LS.set('penNoted', true);
+          App.set.finger = false; App.saveSet(); LS.set('penNoted', true);
           UI.toast('Lápiz detectado: ahora los dedos solo mueven el lienzo. Se cambia en Más.', 4200);
         }
       }
       if (In.draw && In.draw.type === 'touch') endDraw(true);
     }
-    if (In.draw) return;
+    if (In.draw) { if (In.draw.type === e.pointerType) endDraw(false); else return; }   // se perdió el final del trazo anterior
     try { cv.setPointerCapture(e.pointerId); } catch (_) { }
     startStroke(e);
     UI.hideCursor();
@@ -287,9 +389,21 @@ function bindInput() {
     const D = In.draw;
     if (D && D.id === e.pointerId) {
       e.preventDefault();
+      if (D.tool) { D.lx = e.clientX; D.ly = e.clientY; D.tool.move(s2d(e.clientX, e.clientY), e); requestFrame(); return; }
       if (D.pick) { doPick(e); return; }
-      const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : null;
-      if (evs && evs.length) for (const ev of evs) D.st.move(mkPoint(ev, D)); else D.st.move(mkPoint(e, D));
+      if (D.shaped) return;
+      const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : null, dg = App.diag;
+      dg.ev++;
+      if (evs && evs.length) {
+        dg.n += evs.length; dg.coal = true;
+        // si el navegador no da la hora de cada muestra, se reparten entre el evento anterior y este
+        const N = evs.length, t1 = e.timeStamp, tA = evs[0].timeStamp, tB = evs[N - 1].timeStamp;
+        const bad = N > 1 && !(tB - tA > 0.5 * (N - 1)), t0 = Math.max(D.lt, t1 - 34);
+        for (let i = 0; i < N; i++) D.st.move(mkPoint(evs[i], D, bad ? t0 + (t1 - t0) * (i + 1) / N : undefined));
+      } else { dg.n++; D.st.move(mkPoint(e, D)); }
+      const pe = e.getPredictedEvents ? e.getPredictedEvents() : null;
+      if (pe && pe.length) { const q = pe[pe.length - 1]; dg.native = true; D.pred = { x: clamp(q.clientX, D.lx - 30, D.lx + 30), y: clamp(q.clientY, D.ly - 30, D.ly + 30) }; } else D.pred = null;
+      if (Math.hypot(e.clientX - D.hx, e.clientY - D.hy) > 5) { D.hx = e.clientX; D.hy = e.clientY; armHold(D); }
       requestFrame();
     } else if (e.pointerType !== 'touch') UI.moveCursor(e.clientX, e.clientY);
   });
@@ -299,23 +413,26 @@ function bindInput() {
       if (In.ignored.delete(e.pointerId)) return;
       In.touches.delete(e.pointerId);
       const D = In.draw;
-      if (D && D.id === e.pointerId && D.type === 'touch') endDraw(cancel);
+      if (D && D.id === e.pointerId && D.type === 'touch') endDraw(cancel, e);
       if (In.touches.size < 2) In.gest = null;
       if (In.touches.size === 0 && In.tap) {
         const tp = In.tap; In.tap = null; clearTimeout(In.lp);
         if (!cancel && !tp.moved && e.timeStamp - tp.t < 320) {
           if (tp.n === 2) { App.painter.doUndo() ? UI.toast('Deshacer') : UI.toast('Nada que deshacer'); requestFrame(); }
           else if (tp.n === 3) { App.painter.doRedo() ? UI.toast('Rehacer') : UI.toast('Nada que rehacer'); requestFrame(); }
+          else if (tp.n >= 4) UI.toggleChrome();
         }
       }
       return;
     }
     if (In.pan && In.pan.id === e.pointerId) { In.pan = null; return; }
-    if (In.draw && In.draw.id === e.pointerId) endDraw(false);
+    if (In.draw && In.draw.id === e.pointerId) endDraw(false, e);
   };
   cv.addEventListener('pointerup', e => up(e, false));
   cv.addEventListener('pointercancel', e => up(e, e.pointerType === 'touch'));
   cv.addEventListener('pointerleave', e => { if (e.pointerType !== 'touch') UI.hideCursor(); });
+  cv.addEventListener('lostpointercapture', e => { const D = In.draw; if (D && D.id === e.pointerId && D.type !== 'touch') setTimeout(() => { if (In.draw === D) endDraw(false); }, 0); });
+  window.addEventListener('blur', () => { if (In.draw) endDraw(false); In.touches.clear(); In.ignored.clear(); In.gest = null; In.tap = null; clearTimeout(In.lp); });
   cv.addEventListener('contextmenu', e => e.preventDefault());
   cv.addEventListener('wheel', e => {
     e.preventDefault();
@@ -327,13 +444,14 @@ function bindInput() {
   document.addEventListener('dblclick', e => e.preventDefault(), { passive: false });
   window.addEventListener('keydown', e => {
     if (e.target && /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;
-    const k = e.key.toLowerCase(), mod = e.metaKey || e.ctrlKey;
-    if (mod && k === 'z') { e.preventDefault(); (e.shiftKey ? App.painter.doRedo() : App.painter.doUndo()); requestFrame(); }
-    else if (mod && k === 'y') { e.preventDefault(); App.painter.doRedo(); requestFrame(); }
+    const k = e.key.toLowerCase(), mod = e.metaKey || e.ctrlKey, P = App.painter; if (!P) return;
+    if (mod && k === 'z') { e.preventDefault(); (e.shiftKey ? P.doRedo() : P.doUndo()); requestFrame(); }
+    else if (mod && k === 'y') { e.preventDefault(); P.doRedo(); requestFrame(); }
     else if (k === ' ') { In.space = true; e.preventDefault(); }
     else if (k === 'b') App.setTool('paint'); else if (k === 'e') App.setTool('erase'); else if (k === 's' && !mod) App.setTool('smudge'); else if (k === 'i') App.setTool('pick');
     else if (k === '[' || k === ']') { const b = App.curBrush(); App.setOv('size', clamp(b.size * (k === ']' ? 1.15 : 1 / 1.15), 1, 600)); UI.syncSide(); }
     else if (k === '0') fitView();
+    else if (k === 'tab') { e.preventDefault(); UI.toggleChrome(); }
   });
   window.addEventListener('keyup', e => { if (e.key === ' ') In.space = false; });
   window.addEventListener('resize', resize);
@@ -345,6 +463,8 @@ function bindInput() {
 // ----- arranque -----
 async function boot() {
   const cv = App.cv = $('#view');
+  App.predCv = $('#pred');
+  if (App.predCv) { const d = Math.min(window.devicePixelRatio || 1, 2); App.predCv.width = App.predCv.height = 240 * d; }
   try { App.G = createG(cv); }
   catch (e) { $('#boot').textContent = 'No se pudo iniciar el motor gráfico: ' + e.message; return; }
   cv.addEventListener('webglcontextlost', e => {
@@ -352,9 +472,11 @@ async function boot() {
     UI.modal('Hay que recargar', el('p', { class: 'hint' }, 'El sistema liberó la memoria gráfica de la app. Tu dibujo está guardado hasta el último trazo. Recarga para continuar.'),
       [{ label: 'Recargar', primary: true, fn: () => { location.reload(); } }]);
   });
+  if (window.Mine) Mine.load();
   UI.build(); bindInput(); resize();
   await Store.open();
   try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => { }); } catch (_) { }
+  if (window.Mine) await Mine.loadSurfaces();
   let opened = false;
   const last = LS.get('lastDoc', null);
   if (Store.ok && last) { try { await openDoc(last); opened = true; } catch (e) { opened = false; } }
@@ -367,5 +489,5 @@ async function boot() {
   $('#boot').remove();
   requestFrame();
   if (!LS.get('hello', false)) { LS.set('hello', true); setTimeout(() => UI.toast('Pinta con el lápiz. Con dos dedos mueves, acercas y giras el lienzo.', 5200), 600); }
-  if (window.__PWA && 'serviceWorker' in navigator) { try { navigator.serviceWorker.register('sw.js'); } catch (_) { } }
+  if (window.__PWA && 'serviceWorker' in navigator && /^https?:$/.test(location.protocol)) { try { navigator.serviceWorker.register('sw.js').catch(() => { }); } catch (_) { } }
 }

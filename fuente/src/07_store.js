@@ -38,6 +38,8 @@ const Store = {
       rq.onsuccess = () => { for (const k of rq.result) if (!keep.has(k)) bs.delete(k); };
     });
   },
+  async setBlob(key, blob) { return this._tx(['blobs'], 'readwrite', t => { t.objectStore('blobs').put(blob, key); }); },
+  async delBlob(key) { return this._tx(['blobs'], 'readwrite', t => { t.objectStore('blobs').delete(key); }); },
   async del(id) {
     return this._tx(['docs', 'blobs'], 'readwrite', t => {
       t.objectStore('docs').delete(id);
@@ -73,12 +75,13 @@ async function saveDocument(app) {
   P.finishPending();
   const pending = [], keep = new Set();
   for (const L of P.layers) {
-    const kc = d.id + ':' + L.id + ':c', kh = d.id + ':' + L.id + ':h';
-    keep.add(kc); if (L.h) keep.add(kh);
+    const kc = d.id + ':' + L.id + ':c', kh = d.id + ':' + L.id + ':h', km = d.id + ':' + L.id + ':m';
+    keep.add(kc); if (L.h) keep.add(kh); if (L.maskL) keep.add(km);
     if (L.dirty || !L.saved) {
       L.dirty = false;
       pending.push({ L, k: kc, px: P.readLayer(L, 'c') });
       if (L.h) pending.push({ L, k: kh, px: P.readLayer(L, 'h') });
+      if (L.maskL) pending.push({ L, k: km, px: P.readLayer(L, 'm') });
     }
   }
   const tw = 360, sc = tw / P.w, th = P.exportPixels(sc, true);
@@ -86,7 +89,8 @@ async function saveDocument(app) {
   const meta = {
     id: d.id, name: d.name, w: P.w, h: P.h, created: d.created, updated: Date.now(),
     paper: { id: P.paper.id, color: P.paper.color, scale: P.paper.scale, relScale: P.paper.relScale },
-    layers: P.layers.map(L => ({ id: L.id, name: L.name, opacity: L.opacity, blend: L.blend, visible: L.visible, hasH: !!L.h })),
+    layers: P.layers.map(L => ({ id: L.id, name: L.name, opacity: L.opacity, blend: L.blend, visible: L.visible, hasH: !!L.h, lock: L.lock, clip: L.clip, hasM: !!L.maskL, maskOn: L.maskOn })),
+    fx: P.fx, light: P.light, guide: { grid: P.guide.grid, vp: P.guide.vp, vp1: P.guide.vp1, vp2: P.guide.vp2 }, anim: P.anim ? { on: P.anim.on, bg: P.anim.bg, onion: P.anim.onion, fps: P.anim.fps } : null,
     active: P.active, nextId: P.nextId, thumb: pxToCanvas(th.px, th.w, th.h).toDataURL('image/jpeg', 0.82)
   };
   try {
@@ -108,12 +112,18 @@ async function loadDocument(app, id) {
   if (!meta) throw new Error('No se encontró el dibujo');
   const P = new Painter(app.G, meta.w, meta.h);
   const s = SURFACE_BY_ID[meta.paper && meta.paper.id] || SURFACES[1];
+  if (meta.fx) Object.assign(P.fx, meta.fx);
+  if (meta.light) Object.assign(P.light, meta.light);
+  if (meta.guide) Object.assign(P.guide, meta.guide);
+  if (meta.anim && meta.anim.on) P.anim = Object.assign({ playing: false }, meta.anim);
   P.setSurface(s, { color: meta.paper && meta.paper.color, scale: meta.paper && meta.paper.scale, relScale: meta.paper && meta.paper.relScale });
   for (const m of meta.layers) {
     const L = P._mkLayer(m.name); L.id = m.id; L.opacity = m.opacity; L.blend = m.blend; L.visible = m.visible;
     const bc = await Store.getBlob(id + ':' + m.id + ':c');
     if (bc) P.writeLayer(L, await blobToImg(bc), 'c');
     if (m.hasH) { const bh = await Store.getBlob(id + ':' + m.id + ':h'); if (bh) P.writeLayer(L, await blobToImg(bh), 'h'); }
+    if (m.hasM) { const bm = await Store.getBlob(id + ':' + m.id + ':m'); if (bm) P.writeLayer(L, await blobToImg(bm), 'm'); }
+    L.lock = !!m.lock; L.clip = !!m.clip; L.maskOn = m.maskOn !== false;
     L.dirty = false; L.saved = true; P.layers.push(L);
   }
   if (!P.layers.length) P.initLayers(1);

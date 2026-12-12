@@ -1,0 +1,12 @@
+Comprobaciones: 622 · correctas: 622 · fallos: 0
+
+Lápiz y precisión                   50 /  50
+Lápiz en pantalla Retina (iPad)     50 /  50
+Herramientas                        71 /  71
+Capas y efectos                     60 /  60
+Archivos y contenido propio         44 /  44
+Interfaz (horizontal)               69 /  69
+Interfaz (vertical, pantalla Retina)  69 /  69
+Pinceles (160)                     161 / 161
+Lienzos y papeles (40)              41 /  41
+App instalable                       7 /   7

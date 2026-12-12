@@ -309,14 +309,15 @@ UI.rename = () => {
 UI.newDialog = () => {
   const d = Math.min(window.devicePixelRatio || 1, 2), sw = Math.round(Math.max(App.cv.clientWidth, App.cv.clientHeight) * d), sh = Math.round(Math.min(App.cv.clientWidth, App.cv.clientHeight) * d);
   const sizes = [['Pantalla horizontal', clamp(sw, 1200, 2732), clamp(sh, 900, 2048)], ['Pantalla vertical', clamp(sh, 900, 2048), clamp(sw, 1200, 2732)],
-    ['Cuadrado 2048', 2048, 2048], ['Apaisado 3000 × 2000', 3000, 2000], ['Retrato 2000 × 3000', 2000, 3000], ['Panorámico 3200 × 1600', 3200, 1600]];
+    ['Cuadrado 2048', 2048, 2048], ['Apaisado 3000 × 2000', 3000, 2000], ['Retrato 2000 × 3000', 2000, 3000], ['Panorámico 3200 × 1600', 3200, 1600],
+    ['A4 para imprimir, 300 ppp', 2480, 3508], ['A4 apaisado, 300 ppp', 3508, 2480], ['Carta para imprimir, 300 ppp', 2550, 3300], ['A5 para imprimir, 300 ppp', 1748, 2480], ['A3 para imprimir, 200 ppp', 2339, 3307]];
   let pick = 0;
   const name = el('input', { type: 'text', id: 'nd-name', value: 'Sin título', maxLength: 60 });
   const sz = el('div', { class: 'opts' }, sizes.map((s, i) => el('button', { class: 'opt' + (i === 0 ? ' on' : ''), type: 'button', onclick: e => { pick = i; sz.querySelectorAll('.opt').forEach(o => o.classList.remove('on')); e.currentTarget.classList.add('on'); } }, el('b', {}, s[0]), el('small', {}, s[1] + ' × ' + s[2] + ' px'))));
   const surf = el('select', { id: 'nd-surf' }, SURFACE_GROUPS.map(([gid, gn]) => el('optgroup', { label: gn }, SURFACES.filter(s => s.cat === gid).map(s => el('option', { value: s.id, selected: s.id === App.painter.paper.id }, s.name)))));
   UI.modal('Nuevo lienzo', [el('div', { class: 'row' }, el('label', { for: 'nd-name' }, 'Nombre'), name), el('h3', {}, 'Tamaño'), sz,
     el('div', { class: 'row' }, el('label', { for: 'nd-surf' }, 'Superficie'), surf),
-    el('p', { class: 'hint' }, 'El dibujo actual queda guardado en la Galería.')],
+    el('p', { class: 'hint' }, 'Los tamaños para imprimir son grandes: admiten menos capas. El dibujo actual queda guardado en la Galería.')],
     [{ label: 'Cancelar', fn: () => { } }, { label: 'Crear lienzo', primary: true, fn: () => { const s = sizes[pick]; newDoc({ w: s[1], h: s[2], surface: surf.value, name: name.value.trim() || 'Sin título' }).catch(e => UI.toast('No se pudo crear: ' + e.message, 4000)); } }]);
 };
 UI.openGallery = async () => {
